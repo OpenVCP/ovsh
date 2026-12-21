@@ -446,7 +446,7 @@ pub fn install_to_disk(config: &InstallConfig, password: &str) -> Result<(), Str
     let efi = partition_path(disk, 1);
     let root_partition = partition_path(disk, 2);
     run_checked("mkfs.vfat", &["-F", "32", "-n", "OPENVCP-EFI", &efi])?;
-    run_checked("mkfs.ext4", &["-F", "-L", "OPENVCP-ROOT", &root_partition])?;
+    run_checked("mkfs.ext4", &["-F", "-L", "OPENVCPDATA", &root_partition])?;
 
     let mount_root = std::env::temp_dir().join(format!("openvcp-install-{}", std::process::id()));
     let mount_efi = mount_root.join("boot/efi");
@@ -469,13 +469,13 @@ pub fn install_to_disk(config: &InstallConfig, password: &str) -> Result<(), Str
         let initramfs = if Path::new("/boot/initramfs-openvcp").is_file() {
             Path::new("/boot/initramfs-openvcp")
         } else {
-            Path::new("/boot/initramfs-openvcp-test")
+            return Err("initramfs persistente não encontrado".into());
         };
         fs::copy(kernel, mount_root.join("boot/vmlinuz-openvcp"))
             .map_err(|error| format!("kernel: {error}"))?;
         fs::copy(initramfs, mount_root.join("boot/initramfs-openvcp"))
             .map_err(|error| format!("initramfs: {error}"))?;
-        fs::write(mount_root.join("etc/fstab"), "LABEL=OPENVCP-ROOT / ext4 defaults 0 1\nLABEL=OPENVCP-EFI /boot/efi vfat defaults 0 2\n").map_err(|error| error.to_string())?;
+        fs::write(mount_root.join("etc/fstab"), "LABEL=OPENVCPDATA /state ext4 nodev,nosuid,noexec 0 1\nLABEL=OPENVCP-EFI /boot/efi vfat defaults 0 2\n").map_err(|error| error.to_string())?;
         fs::write(
             mount_root.join("etc/hostname"),
             format!("{}\n", config.hostname),
