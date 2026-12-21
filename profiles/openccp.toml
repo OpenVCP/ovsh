@@ -1,0 +1,4 @@
+id = "openccp"
+appliance = "cloud"
+allowed_commands = ["ovc", "help", "version", "status"]
+

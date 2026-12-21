@@ -1,0 +1,21 @@
+# Maintainer: OpenVCP <security@openvcp.org>
+pkgname=ovsh
+pkgver=0.1.0
+pkgrel=0
+pkgdesc="Open Virtual Shell for OpenVCP appliances"
+url="https://github.com/OpenVCP/ovsh"
+arch="x86_64"
+license="Apache-2.0"
+makedepends="cargo rust"
+subpackages="$pkgname-doc"
+source=""
+
+build() {
+	cargo build --release --locked --target x86_64-unknown-linux-musl
+}
+
+package() {
+	install -Dm755 target/x86_64-unknown-linux-musl/release/ovsh "$pkgdir"/usr/bin/ovsh
+	install -Dm644 "$startdir"/README.md "$pkgdir"/usr/share/doc/ovsh/README.md
+}
+

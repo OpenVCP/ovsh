@@ -1,0 +1,4 @@
+id = "opendpp"
+appliance = "backup"
+allowed_commands = ["ovc", "help", "version", "status"]
+

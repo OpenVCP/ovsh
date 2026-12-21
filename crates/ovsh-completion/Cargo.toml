@@ -1,0 +1,5 @@
+[package]
+name = "ovsh-completion"
+version.workspace = true
+edition.workspace = true
+

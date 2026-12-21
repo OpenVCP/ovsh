@@ -1,0 +1,14 @@
+[package]
+name = "ovsh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ovsh-core = { path = "../ovsh-core" }
+ovsh-parser = { path = "../ovsh-parser" }
+ovsh-runtime = { path = "../ovsh-runtime" }
+ovsh-config = { path = "../ovsh-config" }
+ovsh-history = { path = "../ovsh-history" }
+ovsh-terminal = { path = "../ovsh-terminal" }
+

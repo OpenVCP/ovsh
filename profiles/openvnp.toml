@@ -1,0 +1,4 @@
+id = "openvnp"
+appliance = "network"
+allowed_commands = ["ovc", "help", "version", "status"]
+

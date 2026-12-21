@@ -1,0 +1,9 @@
+[package]
+name = "ovsh-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ovsh-core = { path = "../ovsh-core" }
+

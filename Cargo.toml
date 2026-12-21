@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/ovsh-core",
+  "crates/ovsh-parser",
+  "crates/ovsh-security",
+  "crates/ovsh-config",
+  "crates/ovsh-history",
+  "crates/ovsh-session",
+  "crates/ovsh-terminal",
+  "crates/ovsh-completion",
+  "crates/ovsh-audit",
+  "crates/ovsh-ovc",
+  "crates/ovsh-runtime",
+  "crates/ovsh"
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.82"
+
+[workspace.dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+

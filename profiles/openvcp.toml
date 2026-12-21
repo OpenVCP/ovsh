@@ -1,0 +1,4 @@
+id = "openvcp"
+appliance = "compute"
+allowed_commands = ["ovc", "help", "version", "status"]
+

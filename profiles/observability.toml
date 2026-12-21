@@ -1,0 +1,4 @@
+id = "observability"
+appliance = "observability"
+allowed_commands = ["ovc", "help", "version", "status"]
+
