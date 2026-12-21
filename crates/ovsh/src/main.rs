@@ -79,11 +79,11 @@ fn run_line(line: &str, context: &mut ShellContext, history: &mut ovsh_history::
 fn repl(context: &mut ShellContext, history: &mut ovsh_history::History) {
     let stdin = io::stdin();
     let mut input = String::new();
-    let user = std::env::var("USER").unwrap_or_else(|_| "admin".into());
+    let user = "openvcp";
     let system = ovsh_terminal::identity(&context.profile, context.mode.name());
     print!("{}", ovsh_terminal::welcome(&system, true));
     loop {
-        print!("{}", ovsh_terminal::prompt(&user, &system, true));
+        print!("{}", ovsh_terminal::prompt(user, &system, true));
         let _ = io::stdout().flush();
         input.clear();
         match stdin.lock().read_line(&mut input) {

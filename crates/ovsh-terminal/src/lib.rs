@@ -30,7 +30,13 @@ pub fn identity(profile: &str, mode: &str) -> SystemIdentity {
         kernel: read_value("/proc/sys/kernel/osrelease"),
         cluster,
         role: if role == "UNKNOWN" {
-            profile.to_ascii_uppercase()
+            match profile.to_ascii_lowercase().as_str() {
+                "openvcp" | "compute" => "COMPUTE".into(),
+                "openvnp" | "network" => "NETWORK".into(),
+                "openccp" | "cloud" => "CLOUD".into(),
+                "opendpp" | "backup" => "BACKUP".into(),
+                _ => profile.to_ascii_uppercase(),
+            }
         } else {
             role
         },
@@ -93,8 +99,8 @@ mod tests {
             network: "10.124.10.0/24".into(),
         };
         assert_eq!(
-            prompt("admin", &identity, false),
-            "admin@OPENVCP-01[COMPUTE] ❯ "
+            prompt("openvcp", &identity, false),
+            "openvcp@OPENVCP-01[COMPUTE] ❯ "
         );
     }
 }

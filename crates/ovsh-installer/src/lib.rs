@@ -64,6 +64,7 @@ pub struct InstallConfig {
     pub management_cidr: Option<String>,
     pub system_disk: Option<String>,
     pub explicit_confirmation: bool,
+    pub admin_username: String,
 }
 
 impl Default for InstallConfig {
@@ -78,6 +79,7 @@ impl Default for InstallConfig {
             management_cidr: None,
             system_disk: None,
             explicit_confirmation: false,
+            admin_username: "openvcp".into(),
         }
     }
 }
@@ -112,6 +114,9 @@ pub fn validate(config: &InstallConfig) -> Result<(), Vec<String>> {
     }
     if config.hostname.trim().is_empty() {
         errors.push("hostname não pode ser vazio".into());
+    }
+    if config.admin_username != "openvcp" {
+        errors.push("o usuário administrativo inicial deve ser openvcp".into());
     }
     if !["standalone", "create-cluster", "join-cluster", "recovery"]
         .contains(&config.deployment_mode.as_str())

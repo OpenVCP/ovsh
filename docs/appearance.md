@@ -14,10 +14,7 @@ Role     : Control Plane + Compute
 Mode     : OPERATIONAL
 Network  : 10.124.10.0/24
 
-admin@OPENVCP-01
-[CONTROL PLANE + COMPUTE]
-
-❯
+openvcp@OPENVCP-01[COMPUTE] ❯
 ```
 
 Os valores são lidos do sistema. Quando um arquivo ou serviço ainda não fornece a informação, o OVSH mostra `UNKNOWN`.
