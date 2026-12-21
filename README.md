@@ -34,7 +34,7 @@ O binário oficial é `ovsh`. A OVC continua sendo a CLI administrativa e pode s
 
 O shell também possui `preflight` para observação segura de hardware e `install plan lab` para gerar um plano de instalação sem tocar em discos ou bootloader. Esses comandos não certificam boot físico. Consulte `docs/BOOT-INSTALLER-AUDIT.md`.
 
-O binário `ovsh-installer` fornece uma TUI real em terminal usando Ratatui e Crossterm. Ele reutiliza o mesmo backend de preflight e plano, mostra explicitamente LAB/PREVIEW e não executa operações destrutivas.
+O binário `ovsh-installer` fornece uma TUI real em terminal usando Ratatui e Crossterm. A opção de instalação persistente lista discos físicos com `lsblk`, exige a confirmação literal `INSTALL OPENVCP OS`, valida o tamanho mínimo, cria GPT, formata EFI e raiz ext4, copia o rootfs, instala kernel e initramfs, cria o bootloader UEFI, grava a configuração de rede e define a senha do usuário `openvcp`. O fluxo recusa dispositivos não identificados como discos físicos e não executa sem confirmação explícita.
 
 ## Alpine Linux
 

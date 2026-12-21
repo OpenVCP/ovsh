@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Write;
 use std::net::IpAddr;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InstallerMode {
@@ -187,6 +190,13 @@ pub struct InstallationPlan {
     pub config: InstallConfig,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallDisk {
+    pub path: String,
+    pub size_bytes: u64,
+    pub model: String,
+}
+
 pub fn plan(config: InstallConfig, mode: InstallerMode) -> InstallationPlan {
     InstallationPlan {
         mode,
@@ -285,6 +295,257 @@ pub fn validate(config: &InstallConfig) -> Result<(), Vec<String>> {
     }
 }
 
+pub fn discover_install_disks() -> Result<Vec<InstallDisk>, String> {
+    let output = Command::new("lsblk")
+        .args([
+            "--bytes",
+            "--noheadings",
+            "--raw",
+            "-o",
+            "PATH,SIZE,TYPE,MODEL",
+        ])
+        .output()
+        .map_err(|error| format!("lsblk indisponível: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    let mut disks = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut fields = line.split_whitespace();
+        let Some(path) = fields.next() else { continue };
+        let Some(size) = fields.next().and_then(|value| value.parse().ok()) else {
+            continue;
+        };
+        let Some(kind) = fields.next() else { continue };
+        if kind != "disk" || !path.starts_with("/dev/") {
+            continue;
+        }
+        disks.push(InstallDisk {
+            path: path.into(),
+            size_bytes: size,
+            model: fields.collect::<Vec<_>>().join(" "),
+        });
+    }
+    Ok(disks)
+}
+
+fn run_checked(program: &str, args: &[&str]) -> Result<(), String> {
+    let status = Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|error| format!("{program}: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{program} terminou com código {}",
+            status.code().unwrap_or(-1)
+        ))
+    }
+}
+
+fn partition_path(disk: &str, number: u8) -> String {
+    if disk
+        .chars()
+        .last()
+        .is_some_and(|value| value.is_ascii_digit())
+    {
+        format!("{disk}p{number}")
+    } else {
+        format!("{disk}{number}")
+    }
+}
+
+fn copy_live_root(destination: &Path) -> Result<(), String> {
+    let mut producer = Command::new("tar")
+        .args([
+            "-C",
+            "/",
+            "--exclude=./proc",
+            "--exclude=./sys",
+            "--exclude=./dev",
+            "--exclude=./run",
+            "--exclude=./tmp",
+            "--exclude=./mnt",
+            "--exclude=./media",
+            "-cpf",
+            "-",
+            ".",
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("tar origem: {error}"))?;
+    let stdout = producer.stdout.take().ok_or("tar não abriu stdout")?;
+    let mut consumer = Command::new("tar")
+        .args([
+            "-C",
+            destination.to_str().ok_or("destino inválido")?,
+            "-xpf",
+            "-",
+        ])
+        .stdin(Stdio::from(stdout))
+        .spawn()
+        .map_err(|error| format!("tar destino: {error}"))?;
+    let consumer_status = consumer
+        .wait()
+        .map_err(|error| format!("tar destino: {error}"))?;
+    let producer_status = producer
+        .wait()
+        .map_err(|error| format!("tar origem: {error}"))?;
+    if producer_status.success() && consumer_status.success() {
+        Ok(())
+    } else {
+        Err("cópia do rootfs falhou".into())
+    }
+}
+
+pub fn install_to_disk(config: &InstallConfig, password: &str) -> Result<(), String> {
+    validate(config).map_err(|errors| errors.join("; "))?;
+    let disk = config
+        .storage
+        .disk
+        .as_deref()
+        .ok_or("nenhum disco selecionado")?;
+    if !config.explicit_confirmation {
+        return Err("a confirmação explícita do disco é obrigatória".into());
+    }
+    if !disk.starts_with("/dev/") || disk.contains("/../") {
+        return Err("disco alvo inválido".into());
+    }
+    let disks = discover_install_disks()?;
+    let selected = disks
+        .iter()
+        .find(|candidate| candidate.path == disk)
+        .ok_or("disco não foi identificado como dispositivo físico")?;
+    if selected.size_bytes < 4 * 1024 * 1024 * 1024 {
+        return Err("o disco precisa possuir pelo menos 4 GiB".into());
+    }
+    if password.is_empty() {
+        return Err("senha administrativa ausente".into());
+    }
+    run_checked("sgdisk", &["--zap-all", disk])?;
+    run_checked(
+        "sgdisk",
+        &[
+            "-n",
+            "1:2048:+512M",
+            "-t",
+            "1:ef00",
+            "-c",
+            "1:OPENVCP-EFI",
+            "-n",
+            "2:0:0",
+            "-t",
+            "2:8300",
+            "-c",
+            "2:OPENVCP-ROOT",
+            disk,
+        ],
+    )?;
+    run_checked("partprobe", &[disk])?;
+    let efi = partition_path(disk, 1);
+    let root_partition = partition_path(disk, 2);
+    run_checked("mkfs.vfat", &["-F", "32", "-n", "OPENVCP-EFI", &efi])?;
+    run_checked("mkfs.ext4", &["-F", "-L", "OPENVCP-ROOT", &root_partition])?;
+
+    let mount_root = std::env::temp_dir().join(format!("openvcp-install-{}", std::process::id()));
+    let mount_efi = mount_root.join("boot/efi");
+    fs::create_dir_all(&mount_efi).map_err(|error| error.to_string())?;
+    run_checked(
+        "mount",
+        &[
+            &root_partition,
+            mount_root.to_str().ok_or("mountpoint inválido")?,
+        ],
+    )?;
+    run_checked(
+        "mount",
+        &[&efi, mount_efi.to_str().ok_or("EFI mountpoint inválido")?],
+    )?;
+    let result = (|| {
+        copy_live_root(&mount_root)?;
+        fs::create_dir_all(mount_root.join("boot/grub")).map_err(|error| error.to_string())?;
+        let kernel = Path::new("/boot/vmlinuz-openvcp");
+        let initramfs = if Path::new("/boot/initramfs-openvcp").is_file() {
+            Path::new("/boot/initramfs-openvcp")
+        } else {
+            Path::new("/boot/initramfs-openvcp-test")
+        };
+        fs::copy(kernel, mount_root.join("boot/vmlinuz-openvcp"))
+            .map_err(|error| format!("kernel: {error}"))?;
+        fs::copy(initramfs, mount_root.join("boot/initramfs-openvcp"))
+            .map_err(|error| format!("initramfs: {error}"))?;
+        fs::write(mount_root.join("etc/fstab"), "LABEL=OPENVCP-ROOT / ext4 defaults 0 1\nLABEL=OPENVCP-EFI /boot/efi vfat defaults 0 2\n").map_err(|error| error.to_string())?;
+        fs::write(
+            mount_root.join("etc/hostname"),
+            format!("{}\n", config.hostname),
+        )
+        .map_err(|error| error.to_string())?;
+        fs::create_dir_all(mount_root.join("etc/openvcp")).map_err(|error| error.to_string())?;
+        fs::write(
+            mount_root.join("etc/openvcp/network.conf"),
+            render_network_config(config)?,
+        )
+        .map_err(|error| error.to_string())?;
+        fs::write(
+            mount_root.join("etc/openvcp/install-complete"),
+            "OpenVCP OS persistent installation\n",
+        )
+        .map_err(|error| error.to_string())?;
+        let grub_cfg = "set default=0\nset timeout=3\nmenuentry 'OpenVCP OS' { linux /boot/vmlinuz-openvcp console=tty0 console=ttyS0,115200; initrd /boot/initramfs-openvcp }\n";
+        let cfg_path = mount_root.join("tmp/openvcp-grub.cfg");
+        fs::write(&cfg_path, grub_cfg).map_err(|error| error.to_string())?;
+        let efi_path = mount_root.join("boot/efi/EFI/BOOT/BOOTX64.EFI");
+        fs::create_dir_all(efi_path.parent().ok_or("EFI path inválido")?)
+            .map_err(|error| error.to_string())?;
+        let output = Command::new("grub-mkstandalone")
+            .args([
+                "--modules=part_gpt fat linux normal",
+                "-O",
+                "x86_64-efi",
+                "--locales=",
+                "--fonts=",
+                "-o",
+            ])
+            .arg(mount_root.join("tmp/BOOTX64.EFI"))
+            .arg(format!("boot/grub/grub.cfg={}", cfg_path.display()))
+            .status()
+            .map_err(|error| error.to_string())?;
+        if !output.success() {
+            return Err("grub-mkstandalone falhou".into());
+        }
+        fs::copy(mount_root.join("tmp/BOOTX64.EFI"), efi_path)
+            .map_err(|error| error.to_string())?;
+        let mut chpasswd = Command::new("chroot")
+            .args([
+                mount_root.to_str().ok_or("rootfs inválido")?,
+                "/usr/sbin/chpasswd",
+            ])
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("chpasswd: {error}"))?;
+        chpasswd
+            .stdin
+            .take()
+            .ok_or("stdin do chpasswd indisponível")?
+            .write_all(format!("openvcp:{password}\n").as_bytes())
+            .map_err(|error| error.to_string())?;
+        if !chpasswd
+            .wait()
+            .map_err(|error| error.to_string())?
+            .success()
+        {
+            return Err("chpasswd falhou".into());
+        }
+        Ok(())
+    })();
+    let _ = run_checked("sync", &[]);
+    let _ = run_checked("umount", &[mount_efi.to_str().unwrap_or("")]);
+    let _ = run_checked("umount", &[mount_root.to_str().unwrap_or("")]);
+    let _ = fs::remove_dir_all(&mount_root);
+    result
+}
+
 pub fn validate_admin_password(password: &str, confirmation: &str) -> Result<(), String> {
     if password != confirmation {
         return Err("as senhas não coincidem".into());
@@ -310,17 +571,23 @@ pub fn render_network_config(config: &InstallConfig) -> Result<String, String> {
     validate(config).map_err(|errors| errors.join("; "))?;
     let network = &config.network;
     let interface = network.interface.as_deref().unwrap_or("eth0");
-    let dns = [network.dns_primary.as_deref(), network.dns_secondary.as_deref()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(",");
+    let dns = [
+        network.dns_primary.as_deref(),
+        network.dns_secondary.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(",");
     Ok(format!(
         "INTERFACE={}\nHOSTNAME={}\nADDRESS={}\nPREFIX={}\nGATEWAY={}\nDNS={}\n",
         interface,
         network.hostname,
         network.address.as_deref().unwrap_or(""),
-        network.prefix.map(|value| value.to_string()).unwrap_or_default(),
+        network
+            .prefix
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
         network.gateway.as_deref().unwrap_or(""),
         dns
     ))

@@ -4,7 +4,8 @@ use crossterm::{
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ovsh_installer::{
-    hardware_preflight, plan, render_plan, validate_admin_password, InstallConfig, InstallerMode,
+    discover_install_disks, hardware_preflight, install_to_disk, plan, render_plan,
+    validate_admin_password, InstallConfig, InstallerMode,
 };
 use ratatui::{
     backend::CrosstermBackend,
@@ -56,7 +57,8 @@ fn run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut selected = 0usize;
     let menu = [
-        "Start installation plan",
+        "Install OpenVCP OS to disk",
+        "View installation plan",
         "Administrator setup",
         "Hardware preflight",
         "Recovery diagnostics",
@@ -117,7 +119,7 @@ fn run(
                         .borders(Borders::ALL)
                         .style(Style::default().bg(SURFACE).fg(TEXT_PRIMARY))
                         .border_style(Style::default().fg(BORDER))
-                        .title("LAB/PREVIEW only"),
+                        .title("OpenVCP OS installer"),
                 ),
                 rows[1],
             );
@@ -134,16 +136,129 @@ fn run(
                     KeyCode::Down => selected = (selected + 1).min(menu.len() - 1),
                     KeyCode::Esc => break,
                     KeyCode::Enter => match selected {
-                        0 => show_text(terminal, &render_plan(&plan(InstallConfig::default(), InstallerMode::Lab)))?,
-                        1 => administrator_setup(terminal)?,
-                        2 => show_text(terminal, &hardware_preflight().into_iter().map(|check| format!("{:?} {}: {}", check.status, check.name, check.evidence)).collect::<Vec<_>>().join("\n"))?,
-                        3 => show_text(terminal, "Recovery is restricted to non-destructive diagnostics in this release.")?,
+                        0 => persistent_install(terminal)?,
+                        1 => show_text(
+                            terminal,
+                            &render_plan(&plan(InstallConfig::default(), InstallerMode::Preview)),
+                        )?,
+                        2 => administrator_setup(terminal)?,
+                        3 => show_text(
+                            terminal,
+                            &hardware_preflight()
+                                .into_iter()
+                                .map(|check| {
+                                    format!("{:?} {}: {}", check.status, check.name, check.evidence)
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        )?,
+                        4 => show_text(
+                            terminal,
+                            "Recovery is restricted to diagnostics that do not modify the disk.",
+                        )?,
                         _ => break,
                     },
                     _ => {}
                 }
             }
         }
+    }
+    Ok(())
+}
+
+fn read_line(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    label: &str,
+    secret: bool,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let mut value = String::new();
+    loop {
+        terminal.draw(|frame| {
+            let shown = if secret {
+                "*".repeat(value.chars().count())
+            } else {
+                value.clone()
+            };
+            frame.render_widget(
+                Paragraph::new(format!("{label}\n\n{shown}\n\nEnter accepts. Esc cancels."))
+                    .style(Style::default().fg(TEXT_PRIMARY).bg(SURFACE))
+                    .block(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(BORDER))
+                            .title("OpenVCP OS installer"),
+                    ),
+                frame.area(),
+            );
+        })?;
+        if let Event::Key(key) = event::read()? {
+            match key.code {
+                KeyCode::Char(character) => value.push(character),
+                KeyCode::Backspace => {
+                    value.pop();
+                }
+                KeyCode::Enter => return Ok(value),
+                KeyCode::Esc => return Err("operação cancelada".into()),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn persistent_install(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let disks = discover_install_disks().unwrap_or_default();
+    let inventory = if disks.is_empty() {
+        "Nenhum disco físico foi detectado.".to_string()
+    } else {
+        disks
+            .iter()
+            .map(|disk| {
+                format!(
+                    "{}  {} bytes  {}",
+                    disk.path,
+                    disk.size_bytes,
+                    if disk.model.is_empty() {
+                        "UNKNOWN"
+                    } else {
+                        &disk.model
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    show_text(terminal, &format!("Discos elegíveis:\n\n{inventory}\n\nA instalação apagará completamente o disco escolhido."))?;
+    let disk = read_line(terminal, "Dispositivo alvo, por exemplo /dev/vda", false)?;
+    let confirmation = read_line(terminal, "Digite INSTALL OPENVCP OS para confirmar", false)?;
+    if confirmation != "INSTALL OPENVCP OS" {
+        return show_text(
+            terminal,
+            "Instalação cancelada. A confirmação exata não foi fornecida.",
+        );
+    }
+    let password = read_line(terminal, "Senha para o usuário openvcp", true)?;
+    let password_confirmation = read_line(terminal, "Confirme a senha", true)?;
+    validate_admin_password(&password, &password_confirmation)
+        .map_err(|error| error.to_string())?;
+    let config = InstallConfig {
+        system_disk: Some(disk.clone()),
+        explicit_confirmation: true,
+        storage: ovsh_installer::StorageConfig {
+            disk: Some(disk),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let result = install_to_disk(&config, &password);
+    if result.is_ok() {
+        show_text(
+            terminal,
+            "OpenVCP OS instalado no disco. Remova a mídia de instalação e reinicie.",
+        )?;
+    } else if let Err(error) = result {
+        show_text(terminal, &format!("Falha na instalação: {error}"))?;
     }
     Ok(())
 }
