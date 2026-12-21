@@ -54,13 +54,47 @@ pub fn prompt(user: &str, identity: &SystemIdentity, color: bool) -> String {
     } else {
         "❯"
     };
-    let plain = format!(
-        "{user}@{}\n[{}]\n\n{glyph} ",
-        identity.hostname, identity.role
-    );
+    let role = role_label(&identity.role);
+    let plain = format!("{user}@{}[{role}] {glyph} ", identity.hostname);
     if color && std::env::var_os("NO_COLOR").is_none() {
         format!("\x1b[38;5;141m{plain}\x1b[0m")
     } else {
         plain
+    }
+}
+
+fn role_label(role: &str) -> String {
+    let normalized = role.to_ascii_lowercase();
+    if normalized.contains("compute") {
+        "COMPUTE".into()
+    } else if normalized.contains("network") {
+        "NETWORK".into()
+    } else if normalized.contains("cloud") {
+        "CLOUD".into()
+    } else if normalized.contains("backup") {
+        "BACKUP".into()
+    } else {
+        role.to_ascii_uppercase()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_compute_prompt() {
+        let identity = SystemIdentity {
+            hostname: "OPENVCP-01".into(),
+            kernel: "6.18.68-openvcp".into(),
+            cluster: "OPENVCP-DC01".into(),
+            role: "Control Plane + Compute".into(),
+            mode: "OPERATIONAL".into(),
+            network: "10.124.10.0/24".into(),
+        };
+        assert_eq!(
+            prompt("admin", &identity, false),
+            "admin@OPENVCP-01[COMPUTE] ❯ "
+        );
     }
 }
