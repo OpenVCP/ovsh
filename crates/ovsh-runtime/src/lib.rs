@@ -27,14 +27,20 @@ pub fn execute(command: &Command, context: &mut ShellContext) -> CommandResult {
         }
         "install" => {
             if command.args.first().map(String::as_str) != Some("plan") {
-                return CommandResult::error("uso seguro: install plan [lab|preview]");
+                return CommandResult::error("uso seguro: install plan [lab|preview] [--manifest caminho]");
             }
             let mode = match command.args.get(1).map(String::as_str).unwrap_or("lab") {
                 "lab" => ovsh_installer::InstallerMode::Lab,
                 "preview" => ovsh_installer::InstallerMode::Preview,
                 _ => return CommandResult::error("modo do instalador deve ser lab ou preview"),
             };
-            let config = ovsh_installer::InstallConfig::default();
+            let config = if let Some(index) = command.args.iter().position(|arg| arg == "--manifest") {
+                let path = match command.args.get(index + 1) { Some(path) => std::path::Path::new(path), None => return CommandResult::error("--manifest exige um caminho") };
+                match ovsh_installer::load_config(path) { Ok(config) => config, Err(error) => return CommandResult::error(error) }
+            } else {
+                ovsh_installer::InstallConfig::default()
+            };
+            if let Err(errors) = ovsh_installer::validate(&config) { return CommandResult::error(errors.join("; ")); }
             CommandResult::ok(ovsh_installer::render_plan(&ovsh_installer::plan(config, mode)))
         }
         "recovery" => CommandResult::ok("recovery está limitado a diagnóstico não destrutivo"),
