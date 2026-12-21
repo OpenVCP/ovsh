@@ -30,6 +30,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let path = args.get(index + 1).ok_or("--manifest exige um caminho")?;
         let config = ovsh_installer::load_config(Path::new(path))?;
         ovsh_installer::validate(&config).map_err(|errors| errors.join("; "))?;
+        if let Some(network_index) = args.iter().position(|arg| arg == "--network-config") {
+            let output = args
+                .get(network_index + 1)
+                .ok_or("--network-config exige um caminho")?;
+            std::fs::write(output, ovsh_installer::render_network_config(&config)?)?;
+        }
         println!("{}", render_plan(&plan(config, InstallerMode::Automated)));
         return Ok(());
     }

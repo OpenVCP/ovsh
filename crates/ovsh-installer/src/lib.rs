@@ -306,6 +306,26 @@ pub fn load_config(path: &Path) -> Result<InstallConfig, String> {
     toml::from_str(&contents).map_err(|error| error.to_string())
 }
 
+pub fn render_network_config(config: &InstallConfig) -> Result<String, String> {
+    validate(config).map_err(|errors| errors.join("; "))?;
+    let network = &config.network;
+    let interface = network.interface.as_deref().unwrap_or("eth0");
+    let dns = [network.dns_primary.as_deref(), network.dns_secondary.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(format!(
+        "INTERFACE={}\nHOSTNAME={}\nADDRESS={}\nPREFIX={}\nGATEWAY={}\nDNS={}\n",
+        interface,
+        network.hostname,
+        network.address.as_deref().unwrap_or(""),
+        network.prefix.map(|value| value.to_string()).unwrap_or_default(),
+        network.gateway.as_deref().unwrap_or(""),
+        dns
+    ))
+}
+
 pub fn hardware_preflight() -> Vec<Check> {
     vec![
         check_file(
@@ -393,5 +413,19 @@ mod tests {
         assert!(validate(&config).is_ok());
         config.directory.domain_controller = None;
         assert!(validate(&config).is_err());
+    }
+
+    #[test]
+    fn network_config_is_rendered_for_openrc_boot() {
+        let mut config = InstallConfig::default();
+        config.network.interface = Some("enp1s0".into());
+        config.network.address = Some("10.124.10.20".into());
+        config.network.prefix = Some(24);
+        config.network.gateway = Some("10.124.10.1".into());
+        config.network.dns_primary = Some("10.124.10.1".into());
+        assert_eq!(
+            render_network_config(&config).unwrap(),
+            "INTERFACE=enp1s0\nHOSTNAME=openvcp\nADDRESS=10.124.10.20\nPREFIX=24\nGATEWAY=10.124.10.1\nDNS=10.124.10.1\n"
+        );
     }
 }
