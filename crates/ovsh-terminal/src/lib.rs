@@ -79,6 +79,8 @@ fn role_label(role: &str) -> String {
         "CLOUD".into()
     } else if normalized.contains("backup") {
         "BACKUP".into()
+    } else if normalized.contains("observability") {
+        "OBSERVABILITY".into()
     } else {
         role.to_ascii_uppercase()
     }
@@ -102,5 +104,30 @@ mod tests {
             prompt("openvcp", &identity, false),
             "openvcp@OPENVCP-01[COMPUTE] ❯ "
         );
+    }
+
+    #[test]
+    fn global_appliance_prompts_are_stable() {
+        for (hostname, role, expected) in [
+            ("OPENVCP-01", "compute", "openvcp@OPENVCP-01[COMPUTE] ❯ "),
+            ("OPENVNP-01", "network", "openvcp@OPENVNP-01[NETWORK] ❯ "),
+            ("OPENCCP-01", "cloud", "openvcp@OPENCCP-01[CLOUD] ❯ "),
+            ("OPENDPP-01", "backup", "openvcp@OPENDPP-01[BACKUP] ❯ "),
+            (
+                "OBS-01",
+                "observability",
+                "openvcp@OBS-01[OBSERVABILITY] ❯ ",
+            ),
+        ] {
+            let identity = SystemIdentity {
+                hostname: hostname.into(),
+                kernel: "test".into(),
+                cluster: "UNKNOWN".into(),
+                role: role.into(),
+                mode: "OPERATIONAL".into(),
+                network: "UNKNOWN".into(),
+            };
+            assert_eq!(prompt("openvcp", &identity, false), expected);
+        }
     }
 }

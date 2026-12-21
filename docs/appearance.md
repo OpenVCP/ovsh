@@ -34,3 +34,7 @@ Os valores são lidos do sistema. Quando um arquivo ou serviço ainda não forne
 
 O OVSH não usa Bash ou Ash como interpretador oculto. A ativação como login shell será feita pelo appliance após validação de recuperação.
 
+## Perfis oficiais
+
+O prompt é testado para os cinco perfis oficiais: OpenVCP `COMPUTE`, OpenVNP `NETWORK`, OpenCCP `CLOUD`, OpenDPP `BACKUP` e Observability `OBSERVABILITY`.
+
