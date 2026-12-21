@@ -11,6 +11,7 @@ members = [
   "crates/ovsh-completion",
   "crates/ovsh-audit",
   "crates/ovsh-ovc",
+  "crates/ovsh-installer",
   "crates/ovsh-runtime",
   "crates/ovsh"
 ]

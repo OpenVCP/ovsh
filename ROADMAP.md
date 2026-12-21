@@ -12,6 +12,15 @@ Status: em desenvolvimento.
 - REPL e modo não interativo implementados
 - CI, APK, PTY e persistência completa ainda pendentes
 
+Entrega adicional baseada na auditoria `pt/boot.md`:
+
+- Preflight real de `/proc` e `/sys`
+- Plano de instalação LAB/PREVIEW não destrutivo
+- Validação de configuração e requisito de confirmação de disco
+- Enumeração das fases do instalador
+- Comandos `preflight`, `install plan` e `recovery`
+- Auditoria de boot e instalador registrada em `docs/BOOT-INSTALLER-AUDIT.md`
+
 ## Fase 2. Integração OVC
 
 - Manifesto versionado de capacidades

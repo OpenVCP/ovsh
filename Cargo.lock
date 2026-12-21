@@ -80,6 +80,14 @@ name = "ovsh-history"
 version = "0.1.0"
 
 [[package]]
+name = "ovsh-installer"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "ovsh-ovc"
 version = "0.1.0"
 dependencies = [
@@ -98,6 +106,7 @@ name = "ovsh-runtime"
 version = "0.1.0"
 dependencies = [
  "ovsh-core",
+ "ovsh-installer",
  "ovsh-ovc",
  "ovsh-parser",
  "ovsh-security",

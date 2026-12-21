@@ -32,6 +32,8 @@ cargo run -p ovsh -- -c "echo OpenVCP; context"
 
 O binário oficial é `ovsh`. A OVC continua sendo a CLI administrativa e pode ser chamada com `ovc sys health` ou através de `ovsh -c "ovc sys health"`.
 
+O shell também possui `preflight` para observação segura de hardware e `install plan lab` para gerar um plano de instalação sem tocar em discos ou bootloader. Esses comandos não certificam boot físico. Consulte `docs/BOOT-INSTALLER-AUDIT.md`.
+
 ## Alpine Linux
 
 O target principal é `x86_64-unknown-linux-musl`. O pacote não altera `/bin/sh` e não remove Ash, pois essas ferramentas continuam sendo necessárias para boot, APK e recuperação do Alpine. A ativação do OVSH como login shell será uma operação explícita do appliance.

@@ -26,6 +26,13 @@ fn main() {
         match std::fs::read_to_string(script) {
             Ok(contents) => {
                 for line in contents.lines() {
+                    if args.iter().any(|arg| arg == "--check") {
+                        if let Err(error) = ovsh_parser::parse(line) {
+                            eprintln!("ovsh: {error}");
+                            std::process::exit(2);
+                        }
+                        continue;
+                    }
                     let code = run_line(line, &mut context, &mut history);
                     if code != 0 {
                         std::process::exit(code);
