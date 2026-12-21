@@ -133,6 +133,22 @@ pub fn validate(config: &InstallConfig) -> Result<(), Vec<String>> {
     }
 }
 
+pub fn validate_admin_password(password: &str, confirmation: &str) -> Result<(), String> {
+    if password != confirmation {
+        return Err("as senhas não coincidem".into());
+    }
+    if password.len() < 15 {
+        return Err("a senha deve possuir pelo menos 15 bytes".into());
+    }
+    if password.len() > 72 {
+        return Err("a senha deve possuir no máximo 72 bytes".into());
+    }
+    if password.chars().any(char::is_control) {
+        return Err("a senha não pode conter caracteres de controle".into());
+    }
+    Ok(())
+}
+
 pub fn hardware_preflight() -> Vec<Check> {
     vec![
         check_file(
@@ -196,5 +212,12 @@ mod tests {
         assert!(validate(&config).is_err());
         config.explicit_confirmation = true;
         assert!(validate(&config).is_ok());
+    }
+
+    #[test]
+    fn password_policy_is_enforced() {
+        assert!(validate_admin_password("short", "short").is_err());
+        assert!(validate_admin_password("123456789012345", "123456789012345").is_ok());
+        assert!(validate_admin_password("123456789012345", "different-password").is_err());
     }
 }

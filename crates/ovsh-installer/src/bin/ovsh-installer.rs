@@ -3,7 +3,9 @@ use crossterm::{
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use ovsh_installer::{hardware_preflight, plan, render_plan, InstallConfig, InstallerMode};
+use ovsh_installer::{
+    hardware_preflight, plan, render_plan, validate_admin_password, InstallConfig, InstallerMode,
+};
 use ratatui::{
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout},
@@ -12,6 +14,14 @@ use ratatui::{
     Terminal,
 };
 use std::io;
+
+const BACKGROUND: Color = Color::Rgb(23, 21, 29);
+const SURFACE: Color = Color::Rgb(36, 33, 44);
+const SURFACE_ACTIVE: Color = Color::Rgb(54, 45, 68);
+const BORDER: Color = Color::Rgb(57, 51, 66);
+const PRIMARY: Color = Color::Rgb(195, 166, 241);
+const TEXT_PRIMARY: Color = Color::Rgb(244, 239, 250);
+const TEXT_SECONDARY: Color = Color::Rgb(185, 175, 202);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     enable_raw_mode()?;
@@ -32,6 +42,7 @@ fn run(
     let mut selected = 0usize;
     let menu = [
         "Start installation plan",
+        "Administrator setup",
         "Hardware preflight",
         "Recovery diagnostics",
         "Exit",
@@ -39,6 +50,10 @@ fn run(
     loop {
         terminal.draw(|frame| {
             let area = frame.area();
+            frame.render_widget(
+                Block::default().style(Style::default().bg(BACKGROUND)),
+                area,
+            );
             let rows = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
@@ -50,12 +65,14 @@ fn run(
             let header = Paragraph::new("OPENVCP OS\nOpen Virtual Compute Platform")
                 .style(
                     Style::default()
-                        .fg(Color::Rgb(195, 166, 241))
+                        .fg(PRIMARY)
+                        .bg(SURFACE)
                         .add_modifier(Modifier::BOLD),
                 )
                 .block(
                     Block::default()
                         .borders(Borders::ALL)
+                        .border_style(Style::default().fg(BORDER))
                         .title("Official installer"),
                 );
             frame.render_widget(header, rows[0]);
@@ -64,19 +81,34 @@ fn run(
                 .enumerate()
                 .map(|(index, item)| {
                     let marker = if index == selected { "> " } else { "  " };
-                    ListItem::new(format!("{marker}{item}"))
+                    ListItem::new(format!("{marker}{item}")).style(
+                        Style::default()
+                            .fg(if index == selected {
+                                TEXT_PRIMARY
+                            } else {
+                                TEXT_SECONDARY
+                            })
+                            .bg(if index == selected {
+                                SURFACE_ACTIVE
+                            } else {
+                                SURFACE
+                            }),
+                    )
                 })
                 .collect::<Vec<_>>();
             frame.render_widget(
                 List::new(items).block(
                     Block::default()
                         .borders(Borders::ALL)
+                        .style(Style::default().bg(SURFACE).fg(TEXT_PRIMARY))
+                        .border_style(Style::default().fg(BORDER))
                         .title("LAB/PREVIEW only"),
                 ),
                 rows[1],
             );
             frame.render_widget(
-                Paragraph::new("Up/Down select  Enter open  Esc exit"),
+                Paragraph::new("Up/Down select  Enter open  Esc exit")
+                    .style(Style::default().fg(TEXT_SECONDARY).bg(BACKGROUND)),
                 rows[2],
             );
         })?;
@@ -88,8 +120,9 @@ fn run(
                     KeyCode::Esc => break,
                     KeyCode::Enter => match selected {
                         0 => show_text(terminal, &render_plan(&plan(InstallConfig::default(), InstallerMode::Lab)))?,
-                        1 => show_text(terminal, &hardware_preflight().into_iter().map(|check| format!("{:?} {}: {}", check.status, check.name, check.evidence)).collect::<Vec<_>>().join("\n"))?,
-                        2 => show_text(terminal, "Recovery is restricted to non-destructive diagnostics in this release.")?,
+                        1 => administrator_setup(terminal)?,
+                        2 => show_text(terminal, &hardware_preflight().into_iter().map(|check| format!("{:?} {}: {}", check.status, check.name, check.evidence)).collect::<Vec<_>>().join("\n"))?,
+                        3 => show_text(terminal, "Recovery is restricted to non-destructive diagnostics in this release.")?,
                         _ => break,
                     },
                     _ => {}
@@ -100,6 +133,55 @@ fn run(
     Ok(())
 }
 
+fn administrator_setup(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut password = read_secret(terminal, "Password for openvcp")?;
+    let mut confirmation = read_secret(terminal, "Confirm password")?;
+    let result = validate_admin_password(&password, &confirmation);
+    password.clear();
+    confirmation.clear();
+    match result {
+        Ok(()) => show_text(terminal, "Administrator openvcp configured for this installation plan.\nThe password was not displayed or logged."),
+        Err(error) => show_text(terminal, &format!("Password rejected: {error}")),
+    }
+}
+
+fn read_secret(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    label: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let mut value = String::new();
+    loop {
+        terminal.draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(format!(
+                    "{label}\n\nEnter text without echo. Enter accepts, Esc cancels."
+                ))
+                .style(Style::default().fg(TEXT_PRIMARY).bg(SURFACE))
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_style(Style::default().fg(BORDER))
+                        .title("OpenVCP administrator"),
+                ),
+                frame.area(),
+            )
+        })?;
+        if let Event::Key(key) = event::read()? {
+            match key.code {
+                KeyCode::Char(character) => value.push(character),
+                KeyCode::Backspace => {
+                    value.pop();
+                }
+                KeyCode::Enter => return Ok(value),
+                KeyCode::Esc => return Err("operação cancelada".into()),
+                _ => {}
+            }
+        }
+    }
+}
+
 fn show_text(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     text: &str,
@@ -107,11 +189,15 @@ fn show_text(
     loop {
         terminal.draw(|frame| {
             frame.render_widget(
-                Paragraph::new(text).wrap(Wrap { trim: true }).block(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .title("OpenVCP result"),
-                ),
+                Paragraph::new(text)
+                    .style(Style::default().fg(TEXT_PRIMARY).bg(SURFACE))
+                    .wrap(Wrap { trim: true })
+                    .block(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(BORDER))
+                            .title("OpenVCP result"),
+                    ),
                 frame.area(),
             )
         })?;
