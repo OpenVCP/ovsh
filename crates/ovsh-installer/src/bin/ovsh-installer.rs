@@ -14,6 +14,7 @@ use ratatui::{
     Terminal,
 };
 use std::io;
+use std::path::Path;
 
 const BACKGROUND: Color = Color::Rgb(23, 21, 29);
 const SURFACE: Color = Color::Rgb(36, 33, 44);
@@ -24,6 +25,14 @@ const TEXT_PRIMARY: Color = Color::Rgb(244, 239, 250);
 const TEXT_SECONDARY: Color = Color::Rgb(185, 175, 202);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(index) = args.iter().position(|arg| arg == "--manifest") {
+        let path = args.get(index + 1).ok_or("--manifest exige um caminho")?;
+        let config = ovsh_installer::load_config(Path::new(path))?;
+        ovsh_installer::validate(&config).map_err(|errors| errors.join("; "))?;
+        println!("{}", render_plan(&plan(config, InstallerMode::Automated)));
+        return Ok(());
+    }
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;

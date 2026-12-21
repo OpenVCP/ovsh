@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +55,93 @@ pub struct Check {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DirectoryMode {
+    Local,
+    ActiveDirectory,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryConfig {
+    pub mode: DirectoryMode,
+    pub domain: Option<String>,
+    pub domain_controller: Option<String>,
+}
+
+impl Default for DirectoryConfig {
+    fn default() -> Self {
+        Self {
+            mode: DirectoryMode::Local,
+            domain: None,
+            domain_controller: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkConfig {
+    pub hostname: String,
+    pub fqdn: Option<String>,
+    pub interface: Option<String>,
+    pub address: Option<String>,
+    pub prefix: Option<u8>,
+    pub gateway: Option<String>,
+    pub dns_primary: Option<String>,
+    pub dns_secondary: Option<String>,
+    pub vlan_id: Option<u16>,
+    pub mtu: u16,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            hostname: "openvcp".into(),
+            fqdn: None,
+            interface: None,
+            address: None,
+            prefix: None,
+            gateway: None,
+            dns_primary: None,
+            dns_secondary: None,
+            vlan_id: None,
+            mtu: 1500,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartitionSpec {
+    pub name: String,
+    pub size_mib: u64,
+    pub filesystem: String,
+    pub mountpoint: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageConfig {
+    pub disk: Option<String>,
+    pub disk_size_mib: Option<u64>,
+    pub gpt: bool,
+    pub efi_size_mib: u64,
+    pub root_size_mib: Option<u64>,
+    pub data_size_mib: Option<u64>,
+    pub partitions: Vec<PartitionSpec>,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            disk: None,
+            disk_size_mib: None,
+            gpt: true,
+            efi_size_mib: 256,
+            root_size_mib: None,
+            data_size_mib: None,
+            partitions: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstallConfig {
     pub product: String,
     pub version: String,
@@ -65,6 +153,9 @@ pub struct InstallConfig {
     pub system_disk: Option<String>,
     pub explicit_confirmation: bool,
     pub admin_username: String,
+    pub network: NetworkConfig,
+    pub directory: DirectoryConfig,
+    pub storage: StorageConfig,
 }
 
 impl Default for InstallConfig {
@@ -80,6 +171,9 @@ impl Default for InstallConfig {
             system_disk: None,
             explicit_confirmation: false,
             admin_username: "openvcp".into(),
+            network: NetworkConfig::default(),
+            directory: DirectoryConfig::default(),
+            storage: StorageConfig::default(),
         }
     }
 }
@@ -115,6 +209,9 @@ pub fn validate(config: &InstallConfig) -> Result<(), Vec<String>> {
     if config.hostname.trim().is_empty() {
         errors.push("hostname não pode ser vazio".into());
     }
+    if config.network.hostname != config.hostname {
+        errors.push("hostname de rede e hostname do appliance devem ser iguais".into());
+    }
     if config.admin_username != "openvcp" {
         errors.push("o usuário administrativo inicial deve ser openvcp".into());
     }
@@ -125,6 +222,61 @@ pub fn validate(config: &InstallConfig) -> Result<(), Vec<String>> {
     }
     if config.system_disk.is_some() && !config.explicit_confirmation {
         errors.push("disco selecionado exige confirmação explícita".into());
+    }
+    if let Some(prefix) = config.network.prefix {
+        if prefix > 32 {
+            errors.push("prefixo IPv4 deve estar entre 0 e 32".into());
+        }
+    } else if config.network.address.is_some() {
+        errors.push("prefixo CIDR é obrigatório quando um endereço IP é informado".into());
+    }
+    for (name, value) in [
+        ("address", &config.network.address),
+        ("gateway", &config.network.gateway),
+        ("dns_primary", &config.network.dns_primary),
+        ("dns_secondary", &config.network.dns_secondary),
+    ] {
+        if let Some(value) = value {
+            if value.parse::<IpAddr>().is_err() {
+                errors.push(format!("{name} não é um endereço IP válido"));
+            }
+        }
+    }
+    if let Some(vlan) = config.network.vlan_id {
+        if vlan == 0 || vlan > 4094 {
+            errors.push("VLAN ID deve estar entre 1 e 4094".into());
+        }
+    }
+    if config.network.mtu < 576 || config.network.mtu > 9216 {
+        errors.push("MTU deve estar entre 576 e 9216".into());
+    }
+    match config.directory.mode {
+        DirectoryMode::Local => {}
+        DirectoryMode::ActiveDirectory => {
+            if config
+                .directory
+                .domain
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
+                errors.push("domínio é obrigatório no modo Active Directory".into());
+            }
+            if config
+                .directory
+                .domain_controller
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
+                errors.push("domain controller é obrigatório no modo Active Directory".into());
+            }
+        }
+    }
+    if config.storage.disk.is_some() && !config.storage.gpt {
+        errors.push("o layout inicial exige GPT".into());
     }
     if errors.is_empty() {
         Ok(())
@@ -147,6 +299,11 @@ pub fn validate_admin_password(password: &str, confirmation: &str) -> Result<(),
         return Err("a senha não pode conter caracteres de controle".into());
     }
     Ok(())
+}
+
+pub fn load_config(path: &Path) -> Result<InstallConfig, String> {
+    let contents = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    toml::from_str(&contents).map_err(|error| error.to_string())
 }
 
 pub fn hardware_preflight() -> Vec<Check> {
@@ -187,7 +344,7 @@ fn check_dir(name: &str, path: &Path) -> Check {
 }
 
 pub fn render_plan(plan: &InstallationPlan) -> String {
-    let mut out = format!("mode={:?}\nproduct={} version={} architecture={}\nhostname={} deployment_mode={} node_role={}\n{}\nphases:\n", plan.mode, plan.config.product, plan.config.version, plan.config.architecture, plan.config.hostname, plan.config.deployment_mode, plan.config.node_role, plan.warning);
+    let mut out = format!("mode={:?}\nproduct={} version={} architecture={}\nhostname={} fqdn={} deployment_mode={} node_role={}\nnetwork={} prefix={:?} gateway={:?} dns_primary={:?} dns_secondary={:?}\ndirectory={:?} domain={:?} domain_controller={:?}\nstorage_disk={:?} disk_size_mib={:?} gpt={} efi_size_mib={}\n{}\nphases:\n", plan.mode, plan.config.product, plan.config.version, plan.config.architecture, plan.config.hostname, plan.config.network.fqdn.as_deref().unwrap_or("UNKNOWN"), plan.config.deployment_mode, plan.config.node_role, plan.config.network.address.as_deref().unwrap_or("DHCP"), plan.config.network.prefix, plan.config.network.gateway, plan.config.network.dns_primary, plan.config.network.dns_secondary, plan.config.directory.mode, plan.config.directory.domain, plan.config.directory.domain_controller, plan.config.storage.disk, plan.config.storage.disk_size_mib, plan.config.storage.gpt, plan.config.storage.efi_size_mib, plan.warning);
     for phase in &plan.phases {
         out.push_str(&format!("- {:?}\n", phase));
     }
@@ -219,5 +376,22 @@ mod tests {
         assert!(validate_admin_password("short", "short").is_err());
         assert!(validate_admin_password("123456789012345", "123456789012345").is_ok());
         assert!(validate_admin_password("123456789012345", "different-password").is_err());
+    }
+
+    #[test]
+    fn network_domain_and_storage_are_validated() {
+        let mut config = InstallConfig::default();
+        config.network.address = Some("10.124.10.20".into());
+        config.network.prefix = Some(24);
+        config.network.gateway = Some("10.124.10.1".into());
+        config.network.dns_primary = Some("10.124.10.1".into());
+        config.directory.mode = DirectoryMode::ActiveDirectory;
+        config.directory.domain = Some("corp.example".into());
+        config.directory.domain_controller = Some("10.124.10.10".into());
+        config.storage.disk = Some("/dev/vda".into());
+        config.explicit_confirmation = true;
+        assert!(validate(&config).is_ok());
+        config.directory.domain_controller = None;
+        assert!(validate(&config).is_err());
     }
 }

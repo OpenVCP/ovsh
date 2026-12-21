@@ -1,0 +1,35 @@
+product = "OpenVCP OS"
+version = "0.1.0"
+architecture = "x86_64"
+hostname = "OPENVCP-01"
+deployment_mode = "standalone"
+node_role = "control-plane+compute"
+explicit_confirmation = false
+admin_username = "openvcp"
+
+[network]
+hostname = "OPENVCP-01"
+fqdn = "openvcp-01.local"
+interface = "eth0"
+address = "10.124.10.20"
+prefix = 24
+gateway = "10.124.10.1"
+dns_primary = "10.124.10.1"
+dns_secondary = "1.1.1.1"
+vlan_id = 10
+mtu = 1500
+
+[directory]
+mode = "Local"
+domain = "openvcp.local"
+domain_controller = ""
+
+[storage]
+disk = "/dev/vda"
+disk_size_mib = 102400
+gpt = true
+efi_size_mib = 256
+root_size_mib = 51200
+data_size_mib = 50000
+partitions = []
+
