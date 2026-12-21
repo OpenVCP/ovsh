@@ -26,4 +26,6 @@ rust-version = "1.82"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+ratatui = "0.29"
+crossterm = "0.28"
 

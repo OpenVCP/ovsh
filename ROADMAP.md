@@ -20,6 +20,8 @@ Entrega adicional baseada na auditoria `pt/boot.md`:
 - Enumeração das fases do instalador
 - Comandos `preflight`, `install plan` e `recovery`
 - Auditoria de boot e instalador registrada em `docs/BOOT-INSTALLER-AUDIT.md`
+- TUI Rust inicial com Ratatui e Crossterm
+- Preflight e plano compartilhados entre CLI e TUI
 
 ## Fase 2. Integração OVC
 
