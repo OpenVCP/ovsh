@@ -344,6 +344,58 @@ fn run_checked(program: &str, args: &[&str]) -> Result<(), String> {
     }
 }
 
+fn command_available(program: &str) -> bool {
+    Command::new("which")
+        .arg(program)
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn partition_disk(disk: &str) -> Result<(), String> {
+    if command_available("sgdisk") {
+        run_checked("sgdisk", &["--zap-all", disk])?;
+        return run_checked(
+            "sgdisk",
+            &[
+                "-n",
+                "1:2048:+512M",
+                "-t",
+                "1:ef00",
+                "-c",
+                "1:OPENVCP-EFI",
+                "-n",
+                "2:0:0",
+                "-t",
+                "2:8300",
+                "-c",
+                "2:OPENVCPDATA",
+                disk,
+            ],
+        );
+    }
+    let mut fdisk = Command::new("fdisk")
+        .arg(disk)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("fdisk: {error}"))?;
+    fdisk
+        .stdin
+        .take()
+        .ok_or("stdin do fdisk indisponível")?
+        .write_all(b"g\nn\n1\n\n+512M\nt\n1\nn\n2\n\n\nw\n")
+        .map_err(|error| format!("fdisk: {error}"))?;
+    if fdisk
+        .wait()
+        .map_err(|error| format!("fdisk: {error}"))?
+        .success()
+    {
+        Ok(())
+    } else {
+        Err("fdisk não conseguiu criar a tabela GPT".into())
+    }
+}
+
 fn partition_path(disk: &str, number: u8) -> String {
     if disk
         .chars()
@@ -356,46 +408,58 @@ fn partition_path(disk: &str, number: u8) -> String {
     }
 }
 
-fn copy_live_root(destination: &Path) -> Result<(), String> {
-    let mut producer = Command::new("tar")
-        .args([
-            "-C",
-            "/",
-            "--exclude=./proc",
-            "--exclude=./sys",
-            "--exclude=./dev",
-            "--exclude=./run",
-            "--exclude=./tmp",
-            "--exclude=./mnt",
-            "--exclude=./media",
-            "-cpf",
-            "-",
-            ".",
-        ])
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("tar origem: {error}"))?;
-    let stdout = producer.stdout.take().ok_or("tar não abriu stdout")?;
-    let mut consumer = Command::new("tar")
-        .args([
-            "-C",
-            destination.to_str().ok_or("destino inválido")?,
-            "-xpf",
-            "-",
-        ])
-        .stdin(Stdio::from(stdout))
-        .spawn()
-        .map_err(|error| format!("tar destino: {error}"))?;
-    let consumer_status = consumer
-        .wait()
-        .map_err(|error| format!("tar destino: {error}"))?;
-    let producer_status = producer
-        .wait()
-        .map_err(|error| format!("tar origem: {error}"))?;
-    if producer_status.success() && consumer_status.success() {
+fn resolve_artifact(name: &str) -> Result<std::path::PathBuf, String> {
+    for path in [
+        Path::new("/boot").join(name),
+        Path::new("/installer-assets").join(name),
+        Path::new("/usr/share/openvcp/install").join(name),
+        Path::new("/media/openvcp").join(name),
+    ] {
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    Err(format!("artefato de instalação não encontrado: {name}"))
+}
+
+fn verify_install_artifacts() -> Result<Vec<std::path::PathBuf>, String> {
+    let names = [
+        "vmlinuz-openvcp",
+        "initramfs-openvcp",
+        "openvcp-rootfs.tar.gz",
+        "init-standalone",
+    ];
+    let mut paths = Vec::with_capacity(names.len());
+    for name in names {
+        let path = resolve_artifact(name)?;
+        if fs::metadata(&path).map_err(|error| format!("{name}: {error}"))?.len() == 0 {
+            return Err(format!("artefato vazio: {name}"));
+        }
+        paths.push(path);
+    }
+    if !command_available("tar")
+        || !command_available("sgdisk")
+        || !command_available("mkfs.vfat")
+        || !command_available("mkfs.ext4")
+        || !command_available("mount")
+    {
+        return Err("ferramentas de instalação incompletas no ambiente live".into());
+    }
+    Ok(paths)
+}
+
+fn extract_rootfs(archive: &Path, destination: &Path) -> Result<(), String> {
+    let status = Command::new("tar")
+        .args(["--numeric-owner", "-xpf"])
+        .arg(archive)
+        .args(["-C"])
+        .arg(destination)
+        .status()
+        .map_err(|error| format!("tar rootfs: {error}"))?;
+    if status.success() {
         Ok(())
     } else {
-        Err("cópia do rootfs falhou".into())
+        Err("extração do rootfs oficial falhou".into())
     }
 }
 
@@ -423,25 +487,8 @@ pub fn install_to_disk(config: &InstallConfig, password: &str) -> Result<(), Str
     if password.is_empty() {
         return Err("senha administrativa ausente".into());
     }
-    run_checked("sgdisk", &["--zap-all", disk])?;
-    run_checked(
-        "sgdisk",
-        &[
-            "-n",
-            "1:2048:+512M",
-            "-t",
-            "1:ef00",
-            "-c",
-            "1:OPENVCP-EFI",
-            "-n",
-            "2:0:0",
-            "-t",
-            "2:8300",
-            "-c",
-            "2:OPENVCP-ROOT",
-            disk,
-        ],
-    )?;
+    let artifacts = verify_install_artifacts()?;
+    partition_disk(disk)?;
     run_checked("partprobe", &[disk])?;
     let efi = partition_path(disk, 1);
     let root_partition = partition_path(disk, 2);
@@ -450,7 +497,7 @@ pub fn install_to_disk(config: &InstallConfig, password: &str) -> Result<(), Str
 
     let mount_root = std::env::temp_dir().join(format!("openvcp-install-{}", std::process::id()));
     let mount_efi = mount_root.join("boot/efi");
-    fs::create_dir_all(&mount_efi).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&mount_root).map_err(|error| error.to_string())?;
     run_checked(
         "mount",
         &[
@@ -458,24 +505,29 @@ pub fn install_to_disk(config: &InstallConfig, password: &str) -> Result<(), Str
             mount_root.to_str().ok_or("mountpoint inválido")?,
         ],
     )?;
+    fs::create_dir_all(&mount_efi).map_err(|error| error.to_string())?;
     run_checked(
         "mount",
         &[&efi, mount_efi.to_str().ok_or("EFI mountpoint inválido")?],
     )?;
     let result = (|| {
-        copy_live_root(&mount_root)?;
+        extract_rootfs(&artifacts[2], &mount_root)?;
         fs::create_dir_all(mount_root.join("boot/grub")).map_err(|error| error.to_string())?;
-        let kernel = Path::new("/boot/vmlinuz-openvcp");
-        let initramfs = if Path::new("/boot/initramfs-openvcp").is_file() {
-            Path::new("/boot/initramfs-openvcp")
-        } else {
-            return Err("initramfs persistente não encontrado".into());
-        };
-        fs::copy(kernel, mount_root.join("boot/vmlinuz-openvcp"))
+        fs::copy(&artifacts[0], mount_root.join("boot/vmlinuz-openvcp"))
             .map_err(|error| format!("kernel: {error}"))?;
-        fs::copy(initramfs, mount_root.join("boot/initramfs-openvcp"))
+        fs::copy(&artifacts[1], mount_root.join("boot/initramfs-openvcp"))
             .map_err(|error| format!("initramfs: {error}"))?;
-        fs::write(mount_root.join("etc/fstab"), "LABEL=OPENVCPDATA /state ext4 nodev,nosuid,noexec 0 1\nLABEL=OPENVCP-EFI /boot/efi vfat defaults 0 2\n").map_err(|error| error.to_string())?;
+        fs::copy(&artifacts[3], mount_root.join("init"))
+            .map_err(|error| format!("init standalone: {error}"))?;
+        let root_uuid = Command::new("blkid")
+            .args(["-s", "UUID", "-o", "value", &root_partition])
+            .output()
+            .map_err(|error| format!("UUID da raiz: {error}"))?;
+        let root_uuid = String::from_utf8_lossy(&root_uuid.stdout).trim().to_string();
+        if root_uuid.is_empty() {
+            return Err("não foi possível obter UUID da raiz".into());
+        }
+        fs::write(mount_root.join("etc/fstab"), "LABEL=OPENVCPDATA / ext4 defaults 0 1\nLABEL=OPENVCP-EFI /boot/efi vfat defaults 0 2\n").map_err(|error| error.to_string())?;
         fs::write(
             mount_root.join("etc/hostname"),
             format!("{}\n", config.hostname),
@@ -492,30 +544,37 @@ pub fn install_to_disk(config: &InstallConfig, password: &str) -> Result<(), Str
             "OpenVCP OS persistent installation\n",
         )
         .map_err(|error| error.to_string())?;
-        let grub_cfg = "set default=0\nset timeout=3\nmenuentry 'OpenVCP OS' { linux /boot/vmlinuz-openvcp console=tty0 console=ttyS0,115200; initrd /boot/initramfs-openvcp }\n";
+        let grub_cfg = format!("search --no-floppy --fs-uuid --set=root {root_uuid}\nset default=0\nset timeout=3\nmenuentry 'OpenVCP OS' {{ linux /boot/vmlinuz-openvcp root=UUID={root_uuid} console=tty0 console=ttyS0,115200; initrd /boot/initramfs-openvcp }}\n");
         let cfg_path = mount_root.join("tmp/openvcp-grub.cfg");
         fs::write(&cfg_path, grub_cfg).map_err(|error| error.to_string())?;
         let efi_path = mount_root.join("boot/efi/EFI/BOOT/BOOTX64.EFI");
         fs::create_dir_all(efi_path.parent().ok_or("EFI path inválido")?)
             .map_err(|error| error.to_string())?;
-        let output = Command::new("grub-mkstandalone")
-            .args([
-                "--modules=part_gpt fat linux normal",
-                "-O",
-                "x86_64-efi",
-                "--locales=",
-                "--fonts=",
-                "-o",
-            ])
-            .arg(mount_root.join("tmp/BOOTX64.EFI"))
-            .arg(format!("boot/grub/grub.cfg={}", cfg_path.display()))
-            .status()
-            .map_err(|error| error.to_string())?;
-        if !output.success() {
-            return Err("grub-mkstandalone falhou".into());
+        let efi_binary = mount_root.join("tmp/BOOTX64.EFI");
+        if command_available("grub-mkstandalone") {
+            let output = Command::new("grub-mkstandalone")
+                .args([
+                    "--modules=part_gpt fat linux normal",
+                    "-O",
+                    "x86_64-efi",
+                    "--locales=",
+                    "--fonts=",
+                    "-o",
+                ])
+                .arg(&efi_binary)
+                .arg(format!("boot/grub/grub.cfg={}", cfg_path.display()))
+                .status()
+                .map_err(|error| error.to_string())?;
+            if !output.success() {
+                return Err("grub-mkstandalone falhou".into());
+            }
+        } else if Path::new("/usr/share/openvcp/BOOTX64.EFI").is_file() {
+            fs::copy("/usr/share/openvcp/BOOTX64.EFI", &efi_binary)
+                .map_err(|error| format!("EFI prebuilt: {error}"))?;
+        } else {
+            return Err("grub-mkstandalone ou BOOTX64.EFI não disponível".into());
         }
-        fs::copy(mount_root.join("tmp/BOOTX64.EFI"), efi_path)
-            .map_err(|error| error.to_string())?;
+        fs::copy(efi_binary, efi_path).map_err(|error| error.to_string())?;
         let mut chpasswd = Command::new("chroot")
             .args([
                 mount_root.to_str().ok_or("rootfs inválido")?,
