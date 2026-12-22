@@ -1,0 +1,126 @@
+import { Button, CheckBox, ComboBox, LineEdit, ProgressIndicator, StandardButton, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export component InstallerWindow inherits Window {
+    in property <string> current_step: "Welcome";
+    in property <string> page_title: "Welcome";
+    in property <string> page_description: "Welcome to the OpenVCP OS installation wizard.";
+    in property <string> status_message: "";
+    in property <int> progress: 0;
+    in property <bool> can_back: false;
+    in property <bool> installing: false;
+    in property <bool> completed: false;
+    in property <string> form_hint: "";
+    callback next_clicked();
+    callback back_clicked();
+    callback cancel_clicked();
+    callback help_clicked();
+
+    width: 1250px;
+    height: 800px;
+    background: #152630;
+
+    VerticalBox {
+        padding-left: 55px;
+        padding-right: 55px;
+        padding-top: 35px;
+        padding-bottom: 25px;
+        spacing: 0px;
+
+        header := HorizontalBox {
+            height: 95px;
+            spacing: 20px;
+            Text {
+                text: "OpenVCP OS";
+                color: #DBE8EF;
+                font-size: 27px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "Open Virtual Compute Platform";
+                color: #97B1BF;
+                font-size: 15px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: "OPENVCP";
+                color: #05C5ED;
+                font-size: 24px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle { height: 1px; background: #35515E; }
+
+        HorizontalBox {
+            vertical-stretch: 1;
+            padding-top: 28px;
+            padding-bottom: 28px;
+            spacing: 30px;
+
+            VerticalBox {
+                width: 223px;
+                spacing: 4px;
+                for step in ["Welcome", "License", "Hardware", "Storage", "Regional", "Administrator", "Network", "Deployment", "Review", "Installation"] : Rectangle {
+                    height: 34px;
+                    background: step == root.current_step ? #4AAED9 : transparent;
+                    Text {
+                        text: step;
+                        color: step == root.current_step ? #152630 : #97B1BF;
+                        font-size: 13px;
+                        font-weight: step == root.current_step ? 700 : 400;
+                        vertical-alignment: center;
+                        x: 10px;
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: #1B2F3A;
+                border-width: 1px;
+                border-color: #35515E;
+                padding-left: 30px;
+                padding-right: 30px;
+                padding-top: 25px;
+                padding-bottom: 20px;
+
+                VerticalBox {
+                    spacing: 12px;
+                    Text { text: root.page_title; color: #DBE8EF; font-size: 22px; font-weight: 600; }
+                    Text { text: root.page_description; color: #97B1BF; font-size: 14px; wrap: word-wrap; }
+                    Text { text: root.form_hint; color: #DBE8EF; font-size: 14px; wrap: word-wrap; }
+                    if root.current_step == "Administrator": VerticalBox {
+                        spacing: 8px;
+                        LineEdit { placeholder-text: "Administrator username"; text: "openvcp"; }
+                        LineEdit { placeholder-text: "Password"; input-type: password; }
+                        LineEdit { placeholder-text: "Confirm password"; input-type: password; }
+                    }
+                    if root.current_step == "Storage": ComboBox { model: ["Select target disk", "/dev/vda", "/dev/vdb"]; }
+                    if root.current_step == "Network": VerticalBox {
+                        spacing: 8px;
+                        LineEdit { placeholder-text: "Hostname"; text: "openvcp"; }
+                        LineEdit { placeholder-text: "Management IPv4 or DHCP"; }
+                        LineEdit { placeholder-text: "Gateway"; }
+                        LineEdit { placeholder-text: "DNS"; }
+                    }
+                    Rectangle { vertical-stretch: 1; background: transparent; }
+                    Text { text: root.status_message; color: #E8BD75; wrap: word-wrap; }
+                    ProgressIndicator { visible: root.installing; progress: root.progress / 100.0; }
+                    HorizontalBox {
+                        height: 42px;
+                        spacing: 12px;
+                        Button { text: "Help"; clicked => { root.help_clicked(); } }
+                        Button { text: "Cancel"; clicked => { root.cancel_clicked(); } }
+                        Button { text: "Back"; enabled: root.can_back; clicked => { root.back_clicked(); } }
+                        Button { text: root.installing ? "Installing" : "Next"; primary: true; clicked => { root.next_clicked(); } }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: #35515E; }
+        Text { height: 30px; text: "Tab: Focus   |   Enter: Select   |   Esc: Cancel"; color: #97B1BF; vertical-alignment: center; }
+    }
+}
