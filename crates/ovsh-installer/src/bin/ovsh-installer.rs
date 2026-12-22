@@ -233,6 +233,8 @@ struct WizardState {
     password: String,
     disks: Vec<ovsh_installer::InstallDisk>,
     hardware: Vec<ovsh_installer::Check>,
+    selected_disk: usize,
+    deployment_options: usize,
     message: String,
 }
 
@@ -245,6 +247,8 @@ fn installation_wizard(
         password: String::new(),
         disks: Vec::new(),
         hardware: Vec::new(),
+        selected_disk: 0,
+        deployment_options: 0,
         message: String::new(),
     };
     loop {
@@ -265,6 +269,22 @@ fn installation_wizard(
                         state.step = previous;
                         state.message.clear();
                     }
+                }
+                KeyCode::Up if state.step == WizardStep::Storage && !state.disks.is_empty() => {
+                    state.selected_disk = state.selected_disk.saturating_sub(1);
+                    select_disk(&mut state);
+                }
+                KeyCode::Down if state.step == WizardStep::Storage && !state.disks.is_empty() => {
+                    state.selected_disk = (state.selected_disk + 1).min(state.disks.len() - 1);
+                    select_disk(&mut state);
+                }
+                KeyCode::Up if state.step == WizardStep::Deployment => {
+                    state.deployment_options = state.deployment_options.saturating_sub(1);
+                    apply_deployment(&mut state);
+                }
+                KeyCode::Down if state.step == WizardStep::Deployment => {
+                    state.deployment_options = (state.deployment_options + 1).min(2);
+                    apply_deployment(&mut state);
                 }
                 KeyCode::Enter | KeyCode::Right | KeyCode::Tab => {
                     if state.step == WizardStep::Review {
@@ -295,20 +315,54 @@ fn installation_wizard(
                         }
                         WizardStep::Storage => {
                             state.disks = discover_install_disks().unwrap_or_default();
-                            if let Some(disk) = state.disks.first() {
-                                state.config.system_disk = Some(disk.path.clone());
-                                state.config.storage.disk = Some(disk.path.clone());
-                                state.config.explicit_confirmation = true;
+                            if state.disks.is_empty() {
+                                state.message =
+                                    "No eligible installation disk was detected.".into();
+                                continue;
                             }
+                            state.selected_disk = state.selected_disk.min(state.disks.len() - 1);
+                            select_disk(&mut state);
                         }
                         WizardStep::Administrator => {
                             let password =
                                 read_line(terminal, "Administrator password for openvcp", true)?;
                             let confirmation =
                                 read_line(terminal, "Confirm administrator password", true)?;
-                            validate_admin_password(&password, &confirmation)
-                                .map_err(|error| error.to_string())?;
+                            if let Err(error) = validate_admin_password(&password, &confirmation) {
+                                state.message = error.to_string();
+                                continue;
+                            }
                             state.password = password;
+                        }
+                        WizardStep::Network => {
+                            let hostname =
+                                read_line(terminal, "Hostname (default: openvcp)", false)?;
+                            if !hostname.trim().is_empty() {
+                                state.config.hostname = hostname.trim().to_string();
+                                state.config.network.hostname = state.config.hostname.clone();
+                            }
+                            let address = read_line(
+                                terminal,
+                                "Static IPv4 address or leave empty for DHCP",
+                                false,
+                            )?;
+                            if address.trim().is_empty() {
+                                state.config.network.address = None;
+                                state.config.network.prefix = None;
+                                state.config.network.gateway = None;
+                            } else {
+                                state.config.network.address = Some(address.trim().to_string());
+                                let prefix =
+                                    read_line(terminal, "IPv4 prefix (default: 24)", false)?;
+                                state.config.network.prefix =
+                                    Some(prefix.trim().parse().unwrap_or(24));
+                                let gateway = read_line(terminal, "IPv4 gateway", false)?;
+                                state.config.network.gateway = if gateway.trim().is_empty() {
+                                    None
+                                } else {
+                                    Some(gateway.trim().to_string())
+                                };
+                            }
                         }
                         _ => {}
                     }
@@ -328,6 +382,25 @@ fn installation_wizard(
             }
         }
     }
+}
+
+fn select_disk(state: &mut WizardState) {
+    if let Some(disk) = state.disks.get(state.selected_disk) {
+        state.config.system_disk = Some(disk.path.clone());
+        state.config.storage.disk = Some(disk.path.clone());
+        state.config.storage.disk_size_mib = Some(disk.size_bytes / (1024 * 1024));
+        state.config.explicit_confirmation = true;
+    }
+}
+
+fn apply_deployment(state: &mut WizardState) {
+    let (mode, role) = match state.deployment_options {
+        1 => ("create-cluster", "control-plane+compute"),
+        2 => ("join-cluster", "compute"),
+        _ => ("standalone", "control-plane+compute"),
+    };
+    state.config.deployment_mode = mode.into();
+    state.config.node_role = role.into();
 }
 
 fn draw_wizard(frame: &mut ratatui::Frame, state: &WizardState) {
@@ -390,24 +463,71 @@ fn draw_wizard(frame: &mut ratatui::Frame, state: &WizardState) {
     let title = steps[state.step.index()];
     let body = match state.step {
         WizardStep::Welcome => "OpenVCP OS\nOpen Virtual Compute Platform\n\nThis wizard installs the system to a selected disk.",
-        WizardStep::License => "OpenVCP OS license\n\nReview the license shipped with this appliance before continuing.",
-        WizardStep::Hardware => "Hardware validation\n\nHardware checks run on the next step. Critical incompatibilities block installation.",
-        WizardStep::Storage => "Storage configuration\n\nSelect the detected target disk. No disk is modified until Install is confirmed.",
+        WizardStep::License => "OpenVCP OS license\n\nThis appliance is distributed under the license included in the installation media. Review LICENSE before continuing.",
+        WizardStep::Hardware => "Hardware validation\n\nThe checks below are collected from this machine. Critical incompatibilities block installation.",
+        WizardStep::Storage => "Storage configuration\n\nUse Up and Down to select the target disk. No disk is modified until Install is confirmed.",
         WizardStep::Administrator => "Administrator configuration\n\nThe local administrator is openvcp. Password input is masked and never logged.",
-        WizardStep::Network => "Management network\n\nThe initial profile uses DHCP. Static network fields remain configurable in the next installer revision.",
-        WizardStep::Deployment => "Deployment mode\n\nStandalone node\nRole: Control Plane + Compute",
+        WizardStep::Network => "Management network\n\nEnter a hostname and choose DHCP or a static IPv4 address.",
+        WizardStep::Deployment => "Deployment mode\n\nUse Up and Down to select the deployment profile.",
         WizardStep::Review => "Configuration review\n\nThe final Install action will erase the selected disk.\n\nPress Next and type INSTALL OPENVCP OS to continue.",
         WizardStep::Progress => "Installation in progress\n\nPreparing disk, extracting rootfs and installing the bootloader.",
         WizardStep::Completed => "OpenVCP OS installation completed\n\nRemove the ISO and press Enter to reboot.",
     };
-    let details = format!(
-        "{body}\n\n{}",
-        if state.disks.is_empty() {
-            "Disk: not selected"
-        } else {
-            "Disk: detected"
+    let mut details = body.to_string();
+    match state.step {
+        WizardStep::Hardware => {
+            details.push_str("\n\n");
+            if state.hardware.is_empty() {
+                details.push_str("Press Next to run hardware validation.");
+            } else {
+                for check in &state.hardware {
+                    details.push_str(&format!("{:?}: {}\n", check.status, check.evidence));
+                }
+            }
         }
-    );
+        WizardStep::Storage => {
+            details.push_str("\n\nDetected disks:\n");
+            if state.disks.is_empty() {
+                details.push_str("No eligible disk detected.\n");
+            } else {
+                for (index, disk) in state.disks.iter().enumerate() {
+                    let marker = if index == state.selected_disk {
+                        ">"
+                    } else {
+                        " "
+                    };
+                    details.push_str(&format!(
+                        "{marker} {}  {} MiB  {}\n",
+                        disk.path,
+                        disk.size_bytes / (1024 * 1024),
+                        disk.model
+                    ));
+                }
+            }
+        }
+        WizardStep::Network => {
+            details.push_str(&format!(
+                "\n\nHostname: {}\nIPv4: {}\n",
+                state.config.hostname,
+                state.config.network.address.as_deref().unwrap_or("DHCP")
+            ));
+        }
+        WizardStep::Deployment => {
+            details.push_str(&format!(
+                "\n\nDeployment: {}\nRole: {}\n\nProfiles: standalone, create-cluster, join-cluster",
+                state.config.deployment_mode, state.config.node_role
+            ));
+        }
+        _ => {}
+    }
+    details.push_str(&format!(
+        "\n\nDisk: {}",
+        state
+            .config
+            .system_disk
+            .as_deref()
+            .unwrap_or("not selected")
+    ));
     let footer = if state.step == WizardStep::Completed {
         "Reboot: Enter    Back: Esc"
     } else {
