@@ -27,6 +27,21 @@ const TEXT_SECONDARY: Color = Color::Rgb(185, 175, 202);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(index) = args.iter().position(|arg| arg == "--auto-install") {
+        let disk = args.get(index + 1).ok_or("--auto-install exige um disco")?;
+        let mut config = InstallConfig::default();
+        config.system_disk = Some(disk.clone());
+        config.storage.disk = Some(disk.clone());
+        config.explicit_confirmation = true;
+        eprint!("OpenVCP administrator password: ");
+        let mut password = String::new();
+        io::stdin().read_line(&mut password)?;
+        let password = password.trim_end_matches(['\r', '\n']);
+        validate_admin_password(password, password)?;
+        install_to_disk(&config, password)?;
+        println!("OpenVCP persistent installation completed");
+        return Ok(());
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--manifest") {
         let path = args.get(index + 1).ok_or("--manifest exige um caminho")?;
         let config = ovsh_installer::load_config(Path::new(path))?;
