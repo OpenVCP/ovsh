@@ -71,6 +71,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn run(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // The installer entry point is the wizard. Boot diagnostics and recovery
+    // remain separate GRUB entries and must not be mixed with the install flow.
+    return installation_wizard(terminal);
+    #[allow(unreachable_code)]
     let mut selected = 0usize;
     let menu = [
         "Install OpenVCP OS to disk",
@@ -188,6 +192,7 @@ enum WizardStep {
     License,
     Hardware,
     Storage,
+    Regional,
     Administrator,
     Network,
     Deployment,
@@ -203,12 +208,13 @@ impl WizardStep {
             Self::License => 1,
             Self::Hardware => 2,
             Self::Storage => 3,
-            Self::Administrator => 4,
-            Self::Network => 5,
-            Self::Deployment => 6,
-            Self::Review => 7,
-            Self::Progress => 8,
-            Self::Completed => 9,
+            Self::Regional => 4,
+            Self::Administrator => 5,
+            Self::Network => 6,
+            Self::Deployment => 7,
+            Self::Review => 8,
+            Self::Progress => 9,
+            Self::Completed => 10,
         }
     }
 
@@ -218,7 +224,8 @@ impl WizardStep {
             Self::License => Some(Self::Welcome),
             Self::Hardware => Some(Self::License),
             Self::Storage => Some(Self::Hardware),
-            Self::Administrator => Some(Self::Storage),
+            Self::Regional => Some(Self::Storage),
+            Self::Administrator => Some(Self::Regional),
             Self::Network => Some(Self::Administrator),
             Self::Deployment => Some(Self::Network),
             Self::Review => Some(Self::Deployment),
@@ -323,6 +330,24 @@ fn installation_wizard(
                             state.selected_disk = state.selected_disk.min(state.disks.len() - 1);
                             select_disk(&mut state);
                         }
+                        WizardStep::Regional => {
+                            let locale = read_line(terminal, "Language (pt-BR or en-US)", false)?;
+                            if !locale.trim().is_empty() {
+                                state.config.locale = locale.trim().to_string();
+                            }
+                            let timezone = read_line(
+                                terminal,
+                                "Timezone (default: America/Sao_Paulo)",
+                                false,
+                            )?;
+                            if !timezone.trim().is_empty() {
+                                state.config.timezone = timezone.trim().to_string();
+                            }
+                            let keyboard = read_line(terminal, "Keyboard (br-abnt2 or us)", false)?;
+                            if !keyboard.trim().is_empty() {
+                                state.config.keyboard = keyboard.trim().to_string();
+                            }
+                        }
                         WizardStep::Administrator => {
                             let password =
                                 read_line(terminal, "Administrator password for openvcp", true)?;
@@ -370,7 +395,8 @@ fn installation_wizard(
                         WizardStep::Welcome => WizardStep::License,
                         WizardStep::License => WizardStep::Hardware,
                         WizardStep::Hardware => WizardStep::Storage,
-                        WizardStep::Storage => WizardStep::Administrator,
+                        WizardStep::Storage => WizardStep::Regional,
+                        WizardStep::Regional => WizardStep::Administrator,
                         WizardStep::Administrator => WizardStep::Network,
                         WizardStep::Network => WizardStep::Deployment,
                         WizardStep::Deployment => WizardStep::Review,
@@ -418,6 +444,7 @@ fn draw_wizard(frame: &mut ratatui::Frame, state: &WizardState) {
         "License",
         "Hardware",
         "Storage",
+        "Regional",
         "Administrator",
         "Network",
         "Deployment",
@@ -466,6 +493,7 @@ fn draw_wizard(frame: &mut ratatui::Frame, state: &WizardState) {
         WizardStep::License => "OpenVCP OS license\n\nThis appliance is distributed under the license included in the installation media. Review LICENSE before continuing.",
         WizardStep::Hardware => "Hardware validation\n\nThe checks below are collected from this machine. Critical incompatibilities block installation.",
         WizardStep::Storage => "Storage configuration\n\nUse Up and Down to select the target disk. No disk is modified until Install is confirmed.",
+        WizardStep::Regional => "Regional configuration\n\nLanguage, timezone and keyboard layout are persisted to the installed system.",
         WizardStep::Administrator => "Administrator configuration\n\nThe local administrator is openvcp. Password input is masked and never logged.",
         WizardStep::Network => "Management network\n\nEnter a hostname and choose DHCP or a static IPv4 address.",
         WizardStep::Deployment => "Deployment mode\n\nUse Up and Down to select the deployment profile.",
@@ -516,6 +544,12 @@ fn draw_wizard(frame: &mut ratatui::Frame, state: &WizardState) {
             details.push_str(&format!(
                 "\n\nDeployment: {}\nRole: {}\n\nProfiles: standalone, create-cluster, join-cluster",
                 state.config.deployment_mode, state.config.node_role
+            ));
+        }
+        WizardStep::Regional => {
+            details.push_str(&format!(
+                "\n\nLanguage: {}\nTimezone: {}\nKeyboard: {}\n",
+                state.config.locale, state.config.timezone, state.config.keyboard
             ));
         }
         _ => {}
