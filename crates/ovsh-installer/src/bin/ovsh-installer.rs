@@ -17,14 +17,16 @@ use ratatui::{
 use std::io;
 use std::path::Path;
 
-const BACKGROUND: Color = Color::Rgb(21, 38, 48);
-const SURFACE: Color = Color::Rgb(23, 36, 43);
-const SURFACE_ACTIVE: Color = Color::Rgb(74, 174, 217);
-const BORDER: Color = Color::Rgb(33, 51, 59);
-const PRIMARY: Color = Color::Rgb(74, 174, 217);
-const TEXT_PRIMARY: Color = Color::Rgb(234, 237, 240);
-const TEXT_SECONDARY: Color = Color::Rgb(172, 186, 195);
-const TEXT_SELECTED: Color = Color::Rgb(21, 38, 48);
+// VGA consoles in the installer do not reliably render 24-bit escape codes.
+// These ANSI values preserve the approved blue/cyan hierarchy in that mode.
+const BACKGROUND: Color = Color::Blue;
+const SURFACE: Color = Color::Black;
+const SURFACE_ACTIVE: Color = Color::Cyan;
+const BORDER: Color = Color::Cyan;
+const PRIMARY: Color = Color::Cyan;
+const TEXT_PRIMARY: Color = Color::White;
+const TEXT_SECONDARY: Color = Color::Gray;
+const TEXT_SELECTED: Color = Color::Black;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
