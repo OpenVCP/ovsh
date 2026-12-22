@@ -432,7 +432,11 @@ fn verify_install_artifacts() -> Result<Vec<std::path::PathBuf>, String> {
     let mut paths = Vec::with_capacity(names.len());
     for name in names {
         let path = resolve_artifact(name)?;
-        if fs::metadata(&path).map_err(|error| format!("{name}: {error}"))?.len() == 0 {
+        if fs::metadata(&path)
+            .map_err(|error| format!("{name}: {error}"))?
+            .len()
+            == 0
+        {
             return Err(format!("artefato vazio: {name}"));
         }
         paths.push(path);
@@ -523,7 +527,9 @@ pub fn install_to_disk(config: &InstallConfig, password: &str) -> Result<(), Str
             .args(["-s", "UUID", "-o", "value", &root_partition])
             .output()
             .map_err(|error| format!("UUID da raiz: {error}"))?;
-        let root_uuid = String::from_utf8_lossy(&root_uuid.stdout).trim().to_string();
+        let root_uuid = String::from_utf8_lossy(&root_uuid.stdout)
+            .trim()
+            .to_string();
         if root_uuid.is_empty() {
             return Err("não foi possível obter UUID da raiz".into());
         }
