@@ -17,13 +17,14 @@ use ratatui::{
 use std::io;
 use std::path::Path;
 
-const BACKGROUND: Color = Color::Rgb(23, 21, 29);
-const SURFACE: Color = Color::Rgb(36, 33, 44);
-const SURFACE_ACTIVE: Color = Color::Rgb(54, 45, 68);
-const BORDER: Color = Color::Rgb(57, 51, 66);
-const PRIMARY: Color = Color::Rgb(195, 166, 241);
-const TEXT_PRIMARY: Color = Color::Rgb(244, 239, 250);
-const TEXT_SECONDARY: Color = Color::Rgb(185, 175, 202);
+const BACKGROUND: Color = Color::Rgb(21, 38, 48);
+const SURFACE: Color = Color::Rgb(23, 36, 43);
+const SURFACE_ACTIVE: Color = Color::Rgb(74, 174, 217);
+const BORDER: Color = Color::Rgb(33, 51, 59);
+const PRIMARY: Color = Color::Rgb(74, 174, 217);
+const TEXT_PRIMARY: Color = Color::Rgb(234, 237, 240);
+const TEXT_SECONDARY: Color = Color::Rgb(172, 186, 195);
+const TEXT_SELECTED: Color = Color::Rgb(21, 38, 48);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
@@ -116,7 +117,7 @@ fn run(
                     ListItem::new(format!("{marker}{item}")).style(
                         Style::default()
                             .fg(if index == selected {
-                                TEXT_PRIMARY
+                                TEXT_SELECTED
                             } else {
                                 TEXT_SECONDARY
                             })
@@ -139,7 +140,7 @@ fn run(
                 rows[1],
             );
             frame.render_widget(
-                Paragraph::new("Up/Down select  Enter open  Esc exit")
+                Paragraph::new("Next: Enter   Back: Esc   Up/Down: select")
                     .style(Style::default().fg(TEXT_SECONDARY).bg(BACKGROUND)),
                 rows[2],
             );
@@ -195,7 +196,7 @@ fn read_line(
                 value.clone()
             };
             frame.render_widget(
-                Paragraph::new(format!("{label}\n\n{shown}\n\nEnter accepts. Esc cancels."))
+                Paragraph::new(format!("{label}\n\n{shown}\n\nNext: Enter    Back: Esc"))
                     .style(Style::default().fg(TEXT_PRIMARY).bg(SURFACE))
                     .block(
                         Block::default()
@@ -301,7 +302,7 @@ fn read_secret(
         terminal.draw(|frame| {
             frame.render_widget(
                 Paragraph::new(format!(
-                    "{label}\n\nEnter text without echo. Enter accepts, Esc cancels."
+                    "{label}\n\nEnter text without echo. Next: Enter    Back: Esc"
                 ))
                 .style(Style::default().fg(TEXT_PRIMARY).bg(SURFACE))
                 .block(
@@ -334,7 +335,7 @@ fn show_text(
     loop {
         terminal.draw(|frame| {
             frame.render_widget(
-                Paragraph::new(text)
+                Paragraph::new(format!("{text}\n\nNext: Enter    Back: Esc"))
                     .style(Style::default().fg(TEXT_PRIMARY).bg(SURFACE))
                     .wrap(Wrap { trim: true })
                     .block(
