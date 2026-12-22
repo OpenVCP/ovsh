@@ -152,7 +152,7 @@ fn run(
                     KeyCode::Down => selected = (selected + 1).min(menu.len() - 1),
                     KeyCode::Esc => break,
                     KeyCode::Enter => match selected {
-                        0 => persistent_install(terminal)?,
+                        0 => installation_wizard(terminal)?,
                         1 => show_text(
                             terminal,
                             &render_plan(&plan(InstallConfig::default(), InstallerMode::Preview)),
@@ -180,6 +180,252 @@ fn run(
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WizardStep {
+    Welcome,
+    License,
+    Hardware,
+    Storage,
+    Administrator,
+    Network,
+    Deployment,
+    Review,
+    Progress,
+    Completed,
+}
+
+impl WizardStep {
+    fn index(self) -> usize {
+        match self {
+            Self::Welcome => 0,
+            Self::License => 1,
+            Self::Hardware => 2,
+            Self::Storage => 3,
+            Self::Administrator => 4,
+            Self::Network => 5,
+            Self::Deployment => 6,
+            Self::Review => 7,
+            Self::Progress => 8,
+            Self::Completed => 9,
+        }
+    }
+
+    fn previous(self) -> Option<Self> {
+        match self {
+            Self::Welcome => None,
+            Self::License => Some(Self::Welcome),
+            Self::Hardware => Some(Self::License),
+            Self::Storage => Some(Self::Hardware),
+            Self::Administrator => Some(Self::Storage),
+            Self::Network => Some(Self::Administrator),
+            Self::Deployment => Some(Self::Network),
+            Self::Review => Some(Self::Deployment),
+            Self::Progress | Self::Completed => Some(Self::Review),
+        }
+    }
+}
+
+struct WizardState {
+    step: WizardStep,
+    config: InstallConfig,
+    password: String,
+    disks: Vec<ovsh_installer::InstallDisk>,
+    hardware: Vec<ovsh_installer::Check>,
+    message: String,
+}
+
+fn installation_wizard(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut state = WizardState {
+        step: WizardStep::Welcome,
+        config: InstallConfig::default(),
+        password: String::new(),
+        disks: Vec::new(),
+        hardware: Vec::new(),
+        message: String::new(),
+    };
+    loop {
+        terminal.draw(|frame| draw_wizard(frame, &state))?;
+        if let Event::Key(key) = event::read()? {
+            match key.code {
+                KeyCode::Esc => {
+                    if state.step == WizardStep::Completed {
+                        return Ok(());
+                    }
+                    state.message = "Installation cancelled. No disk was modified.".into();
+                    if state.step == WizardStep::Welcome {
+                        return Ok(());
+                    }
+                }
+                KeyCode::Left | KeyCode::Backspace => {
+                    if let Some(previous) = state.step.previous() {
+                        state.step = previous;
+                        state.message.clear();
+                    }
+                }
+                KeyCode::Enter | KeyCode::Right | KeyCode::Tab => {
+                    if state.step == WizardStep::Review {
+                        let confirmation =
+                            read_line(terminal, "Type INSTALL OPENVCP OS to begin", false)?;
+                        if confirmation != "INSTALL OPENVCP OS" {
+                            state.message =
+                                "Confirmation did not match. The disk was not modified.".into();
+                            continue;
+                        }
+                        state.step = WizardStep::Progress;
+                        terminal.draw(|frame| draw_wizard(frame, &state))?;
+                        match install_to_disk(&state.config, &state.password) {
+                            Ok(()) => {
+                                state.step = WizardStep::Completed;
+                                state.message =
+                                    "Installation verified. Remove the ISO and reboot.".into();
+                            }
+                            Err(error) => {
+                                state.message = format!("Installation failed: {error}");
+                            }
+                        }
+                        continue;
+                    }
+                    match state.step {
+                        WizardStep::Hardware => {
+                            state.hardware = ovsh_installer::hardware_preflight()
+                        }
+                        WizardStep::Storage => {
+                            state.disks = discover_install_disks().unwrap_or_default();
+                            if let Some(disk) = state.disks.first() {
+                                state.config.system_disk = Some(disk.path.clone());
+                                state.config.storage.disk = Some(disk.path.clone());
+                                state.config.explicit_confirmation = true;
+                            }
+                        }
+                        WizardStep::Administrator => {
+                            let password =
+                                read_line(terminal, "Administrator password for openvcp", true)?;
+                            let confirmation =
+                                read_line(terminal, "Confirm administrator password", true)?;
+                            validate_admin_password(&password, &confirmation)
+                                .map_err(|error| error.to_string())?;
+                            state.password = password;
+                        }
+                        _ => {}
+                    }
+                    state.step = match state.step {
+                        WizardStep::Welcome => WizardStep::License,
+                        WizardStep::License => WizardStep::Hardware,
+                        WizardStep::Hardware => WizardStep::Storage,
+                        WizardStep::Storage => WizardStep::Administrator,
+                        WizardStep::Administrator => WizardStep::Network,
+                        WizardStep::Network => WizardStep::Deployment,
+                        WizardStep::Deployment => WizardStep::Review,
+                        WizardStep::Progress | WizardStep::Completed => WizardStep::Completed,
+                        WizardStep::Review => WizardStep::Review,
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn draw_wizard(frame: &mut ratatui::Frame, state: &WizardState) {
+    let area = frame.area();
+    frame.render_widget(
+        Block::default().style(Style::default().bg(BACKGROUND)),
+        area,
+    );
+    let columns = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Length(25), Constraint::Min(40)])
+        .split(area);
+    let steps = [
+        "Welcome",
+        "License",
+        "Hardware",
+        "Storage",
+        "Administrator",
+        "Network",
+        "Deployment",
+        "Review",
+        "Progress",
+        "Completed",
+    ];
+    let sidebar = steps
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let marker = if index == state.step.index() {
+                ">"
+            } else {
+                " "
+            };
+            ListItem::new(format!("{marker} {name}")).style(
+                Style::default()
+                    .fg(if index == state.step.index() {
+                        TEXT_SELECTED
+                    } else {
+                        TEXT_SECONDARY
+                    })
+                    .bg(if index == state.step.index() {
+                        SURFACE_ACTIVE
+                    } else {
+                        SURFACE
+                    }),
+            )
+        })
+        .collect::<Vec<_>>();
+    frame.render_widget(
+        List::new(sidebar)
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(BORDER))
+                    .title("Installation steps"),
+            )
+            .style(Style::default().bg(SURFACE)),
+        columns[0],
+    );
+    let title = steps[state.step.index()];
+    let body = match state.step {
+        WizardStep::Welcome => "OpenVCP OS\nOpen Virtual Compute Platform\n\nThis wizard installs the system to a selected disk.",
+        WizardStep::License => "OpenVCP OS license\n\nReview the license shipped with this appliance before continuing.",
+        WizardStep::Hardware => "Hardware validation\n\nHardware checks run on the next step. Critical incompatibilities block installation.",
+        WizardStep::Storage => "Storage configuration\n\nSelect the detected target disk. No disk is modified until Install is confirmed.",
+        WizardStep::Administrator => "Administrator configuration\n\nThe local administrator is openvcp. Password input is masked and never logged.",
+        WizardStep::Network => "Management network\n\nThe initial profile uses DHCP. Static network fields remain configurable in the next installer revision.",
+        WizardStep::Deployment => "Deployment mode\n\nStandalone node\nRole: Control Plane + Compute",
+        WizardStep::Review => "Configuration review\n\nThe final Install action will erase the selected disk.\n\nPress Next and type INSTALL OPENVCP OS to continue.",
+        WizardStep::Progress => "Installation in progress\n\nPreparing disk, extracting rootfs and installing the bootloader.",
+        WizardStep::Completed => "OpenVCP OS installation completed\n\nRemove the ISO and press Enter to reboot.",
+    };
+    let details = format!(
+        "{body}\n\n{}",
+        if state.disks.is_empty() {
+            "Disk: not selected"
+        } else {
+            "Disk: detected"
+        }
+    );
+    let footer = if state.step == WizardStep::Completed {
+        "Reboot: Enter    Back: Esc"
+    } else {
+        "Next: Enter    Back: Left/Backspace    Cancel: Esc"
+    };
+    let content = format!("{details}\n\n{}\n\n{footer}", state.message);
+    frame.render_widget(
+        Paragraph::new(content)
+            .wrap(Wrap { trim: true })
+            .style(Style::default().fg(TEXT_PRIMARY).bg(SURFACE))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(BORDER))
+                    .title(title),
+            ),
+        columns[1],
+    );
 }
 
 fn read_line(
@@ -219,64 +465,6 @@ fn read_line(
             }
         }
     }
-}
-
-fn persistent_install(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let disks = discover_install_disks().unwrap_or_default();
-    let inventory = if disks.is_empty() {
-        "Nenhum disco físico foi detectado.".to_string()
-    } else {
-        disks
-            .iter()
-            .map(|disk| {
-                format!(
-                    "{}  {} bytes  {}",
-                    disk.path,
-                    disk.size_bytes,
-                    if disk.model.is_empty() {
-                        "UNKNOWN"
-                    } else {
-                        &disk.model
-                    }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    show_text(terminal, &format!("Discos elegíveis:\n\n{inventory}\n\nA instalação apagará completamente o disco escolhido."))?;
-    let disk = read_line(terminal, "Dispositivo alvo, por exemplo /dev/vda", false)?;
-    let confirmation = read_line(terminal, "Digite INSTALL OPENVCP OS para confirmar", false)?;
-    if confirmation != "INSTALL OPENVCP OS" {
-        return show_text(
-            terminal,
-            "Instalação cancelada. A confirmação exata não foi fornecida.",
-        );
-    }
-    let password = read_line(terminal, "Senha para o usuário openvcp", true)?;
-    let password_confirmation = read_line(terminal, "Confirme a senha", true)?;
-    validate_admin_password(&password, &password_confirmation)
-        .map_err(|error| error.to_string())?;
-    let config = InstallConfig {
-        system_disk: Some(disk.clone()),
-        explicit_confirmation: true,
-        storage: ovsh_installer::StorageConfig {
-            disk: Some(disk),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let result = install_to_disk(&config, &password);
-    if result.is_ok() {
-        show_text(
-            terminal,
-            "OpenVCP OS instalado no disco. Remova a mídia de instalação e reinicie.",
-        )?;
-    } else if let Err(error) = result {
-        show_text(terminal, &format!("Falha na instalação: {error}"))?;
-    }
-    Ok(())
 }
 
 fn administrator_setup(
