@@ -440,10 +440,35 @@ fn draw_wizard(frame: &mut ratatui::Frame, state: &WizardState) {
         Block::default().style(Style::default().bg(BACKGROUND)),
         area,
     );
+    let outer = area.inner(ratatui::layout::Margin {
+        horizontal: 3,
+        vertical: 1,
+    });
+    let page = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(4),
+            Constraint::Min(15),
+            Constraint::Length(2),
+        ])
+        .split(outer);
+    let header = Paragraph::new(vec![
+        ratatui::text::Line::from(ratatui::text::Span::styled(
+            "OpenVCP OS",
+            Style::default().fg(PRIMARY).add_modifier(Modifier::BOLD),
+        )),
+        ratatui::text::Line::from("Open Virtual Compute Platform"),
+        ratatui::text::Line::from(ratatui::text::Span::styled(
+            "INSTALLATION WIZARD",
+            Style::default().fg(TEXT_SECONDARY),
+        )),
+    ])
+    .style(Style::default().fg(TEXT_PRIMARY).bg(BACKGROUND));
+    frame.render_widget(header, page[0]);
     let columns = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([Constraint::Length(25), Constraint::Min(40)])
-        .split(area);
+        .split(page[1]);
     let steps = [
         "Welcome",
         "License",
@@ -567,12 +592,7 @@ fn draw_wizard(frame: &mut ratatui::Frame, state: &WizardState) {
             .as_deref()
             .unwrap_or("not selected")
     ));
-    let footer = if state.step == WizardStep::Completed {
-        "Reboot: Enter    Back: Esc"
-    } else {
-        "Next: Enter    Back: Left/Backspace    Cancel: Esc"
-    };
-    let content = format!("{details}\n\n{}\n\n{footer}", state.message);
+    let content = format!("{details}\n\n{}", state.message);
     frame.render_widget(
         Paragraph::new(content)
             .wrap(Wrap { trim: true })
@@ -584,6 +604,11 @@ fn draw_wizard(frame: &mut ratatui::Frame, state: &WizardState) {
                     .title(title),
             ),
         columns[1],
+    );
+    frame.render_widget(
+        Paragraph::new("Tab: Focus    F10: Next    Esc/F3: Back    F1: Help")
+            .style(Style::default().fg(TEXT_SECONDARY).bg(BACKGROUND)),
+        page[2],
     );
 }
 
